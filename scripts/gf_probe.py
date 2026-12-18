@@ -1,4 +1,4 @@
-import http.cookiejar, os, re, sys, urllib.parse, urllib.request
+import hashlib, http.cookiejar, os, re, sys, urllib.parse, urllib.request
 
 email = os.environ.get("GF_EMAIL", "")
 password = os.environ.get("GF_PASSWORD", "")
@@ -10,44 +10,42 @@ opener.addheaders = [("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit
 def body(resp):
     return resp.read().decode("utf-8", "ignore")
 
-def text_of(html):
-    html = re.sub(r'<(script|style)[^>]*>.*?</\1>', ' ', html, flags=re.S | re.I)
-    txt = re.sub(r'<[^>]+>', ' ', html)
-    txt = re.sub(r'&nbsp;', ' ', txt)
-    txt = re.sub(r'&#39;', "'", txt)
-    return re.sub(r'\s+', ' ', txt).strip()
+def login():
+    html = body(opener.open(base + "/users/sign_in", timeout=30))
+    m = re.search(r'<form[^>]*class="[^"]*new_user[^"]*"[^>]*action="([^"]+)"[^>]*>(.*?)</form>', html, re.S | re.I)
+    action = m.group(1) if m else base + "/users/sign_in"
+    form_html = m.group(2) if m else html
+    tok = re.search(r'name="authenticity_token"[^>]*value="([^"]+)"', form_html) or re.search(r'value="([^"]+)"[^>]*name="authenticity_token"', form_html)
+    data = urllib.parse.urlencode({"authenticity_token": tok.group(1) if tok else "", "user[email]": email, "user[password]": password, "user[remember_me]": "0"}).encode()
+    req = urllib.request.Request(urllib.parse.urljoin(base + "/users/sign_in", action), data=data, headers={"Referer": base + "/users/sign_in"})
+    opener.open(req, timeout=30)
 
-resp = opener.open(base + "/users/sign_in", timeout=30)
-html = body(resp)
-m = re.search(r'<form[^>]*class="[^"]*new_user[^"]*"[^>]*action="([^"]+)"[^>]*>(.*?)</form>', html, re.S | re.I)
-action = m.group(1) if m else base + "/users/sign_in"
-form_html = m.group(2) if m else html
-tok = re.search(r'name="authenticity_token"[^>]*value="([^"]+)"', form_html) or re.search(r'value="([^"]+)"[^>]*name="authenticity_token"', form_html)
-data = urllib.parse.urlencode({
-    "authenticity_token": tok.group(1) if tok else "",
-    "user[email]": email,
-    "user[password]": password,
-    "user[remember_me]": "0",
-}).encode()
-req = urllib.request.Request(urllib.parse.urljoin(base + "/users/sign_in", action), data=data, headers={"Referer": base + "/users/sign_in"})
-opener.open(req, timeout=30)
+login()
+r = opener.open(base + "/scripts/611630", timeout=30)
+h = body(r)
+print("script page final:", r.geturl())
+# metadata from page
+for label, pat in [("version", r'版本\s*</[^>]+>\s*<[^>]+>\s*([0-9][^<\s]*)'), ("version2", r'1\.0\.\d+')]:
+    m = re.search(pat, h)
+    print(label, m.group(1) if m and m.groups() else (m.group(0) if m else None))
+links = sorted(set(re.findall(r'https?://[^"\'\s<>]+\.user\.js[^"\'\s<>]*', h) + re.findall(r'/[^"\'\s<>]+\.user\.js[^"\'\s<>]*', h)))
+print("user.js links:", links[:10])
+for href in re.findall(r'href="([^"]+)"', h):
+    if any(k in href for k in ['/code', '.user.js', 'install']):
+        print("href:", href[:200])
 
-for path in ["/scripts/611630", "/scripts/611630/versions/new", "/scripts/611630/admin", "/scripts/611630/versions/new?locale=en", "/en/scripts/611630/versions/new"]:
-    url = base + path if path.startswith("/scripts") else "https://greasyfork.org" + path
-    try:
-        r = opener.open(url, timeout=30)
-        h = body(r)
-        t = text_of(h)
-        print("=== GET", url, "->", r.status, r.geturl(), "len", len(h))
-        for pat in [r'<title>(.*?)</title>', r'<h1[^>]*>(.*?)</h1>', r'<h2[^>]*>(.*?)</h2>']:
-            for mm in re.findall(pat, h, re.S | re.I)[:4]:
-                print("  head:", re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', mm)).strip()[:160])
-        forms = re.findall(r'<form[^>]*action="([^"]*)"[^>]*>', h, re.S | re.I)
-        print("  forms:", [re.sub(r'\s+', ' ', x)[:90] for x in forms[:8]])
-        # text after nav: find key markers
-        for kw in ["安全", "2FA", "双重", "版本", "发布", "权限", "无权", "错误", "错误", "禁止", "验证", "维护", "删除", "审核", "脚本被", "sign in", "log in"]:
-            idx = t.find(kw)
-            if idx >= 0:
-                print(f"  kw[{kw}]:", t[max(0, idx-80):idx+220])
-    except Exception as e:
-        print("=== GET", url, "ERROR", repr(e))
+candidate = None
+for u in links:
+    if u.startswith('/'):
+        u = 'https://greasyfork.org' + u
+    if 'update.greasyfork.org' in u or '/code' in u or u.endswith('.user.js'):
+        candidate = u
+        break
+if not candidate:
+    candidate = "https://update.greasyfork.org/scripts/611630/%E7%BD%91%E8%AF%BE%E7%AD%94%E9%A2%98%E5%8A%A9%E6%89%8B.user.js"
+print("fetching:", candidate)
+req = urllib.request.Request(candidate, headers={"User-Agent": "Mozilla/5.0"})
+data = opener.open(req, timeout=60).read()
+print("downloaded bytes:", len(data), "md5:", hashlib.md5(data).hexdigest(), "sha256:", hashlib.sha256(data).hexdigest())
+txt = data.decode("utf-8", "ignore")
+print("header:", "\n".join(txt.splitlines()[:18]))
