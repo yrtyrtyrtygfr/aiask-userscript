@@ -10,15 +10,17 @@ def get(path):
     except urllib.error.HTTPError as e:
         return e.code, path, e.read().decode("utf-8", "ignore")
 
-for path in ["/zh-CN/script_versions/new", "/zh-CN/scripts/611630/versions/new"]:
+st, url, html = get("/zh-CN/script_versions/new")
+i = html.find("您必须先")
+j = html.find("</section>", i)
+print("SEC:", re.sub(r"\s+", " ", html[i:j])[:5000])
+for path in ["/zh-CN/users", "/zh-CN/users/edit"]:
     st, url, html = get(path)
     print("====", path, st, len(html), "final:", url)
-    for m in re.finditer(r"<form\b[^>]*>", html, re.I | re.S):
-        print("FORM:", re.sub(r"\s+", " ", m.group(0))[:400])
-    names = sorted(set(re.findall(r'name="([^"]+)"', html)))
-    print("NAMES:", names[:80])
-    for kw in ["安全的登录方法", "验证您的邮箱", "third", "oauth", "authenticator", "two_factor", "security"]:
-        for m in re.finditer(kw, html, re.I):
-            s = max(0, m.start() - 200)
-            print("CTX[%s]:" % kw, re.sub(r"\s+", " ", html[s:m.end() + 300])[:500])
-            break
+    txt = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>", " ", html, flags=re.I)
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    for kw in ["验证", "邮箱", "安全", "登录", "2FA", "第三方"]:
+        pos = txt.find(kw)
+        if pos >= 0:
+            print(kw, ":", txt[max(0, pos - 120):pos + 300])
