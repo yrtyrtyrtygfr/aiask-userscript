@@ -9,13 +9,17 @@ def get(path):
     except urllib.error.HTTPError as e:
         return e.code, path, e.read().decode("utf-8", "ignore")
 st, url, html = get("/zh-CN/script_versions/new")
-print("STATUS", st, url, len(html))
-txt=re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>"," ",html,flags=re.I)
-# isolate main content if present
-m=re.search(r"<main[\s\S]*?</main>", txt, re.I)
-if m: txt=m.group(0)
-txt=re.sub(r"<[^>]+>"," ",txt); txt=re.sub(r"\s+"," ",txt).strip()
-print("TEXT:", txt[:4000])
-print("ALL CLASSES IDS:", re.findall(r'class="([^"]*(?:notice|alert|error|warning|message)[^"]*)"', html, re.I)[:10])
-for m in re.finditer(r'<[^>]+class="[^"]*(?:notice|alert|error|warning|message)[^"]*"[^>]*>([\s\S]*?)</(?:div|p|span|li)>', html, re.I):
-    t=re.sub(r"<[^>]+>"," ",m.group(1)); print("MSG:", re.sub(r"\s+"," ",t).strip()[:500])
+for m in re.finditer(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, re.S):
+    label=re.sub(r"<[^>]+>"," ",m.group(2)); label=re.sub(r"\s+"," ",label).strip()
+    if any(k in label for k in ["邮箱","双重","第三方","密码","安全","登录"]):
+        print("LINK:", m.group(1), "|", label[:80])
+for path in ["/zh-CN/users/edit", "/zh-CN/users/profile"]:
+    st, url, html = get(path)
+    print("====", path, st, url, len(html))
+    txt=re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>"," ",html,flags=re.I)
+    txt=re.sub(r"<[^>]+>"," ",txt); txt=re.sub(r"\s+"," ",txt).strip()
+    print(txt[:1200])
+    for m in re.finditer(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, re.S):
+        label=re.sub(r"<[^>]+>"," ",m.group(2)); label=re.sub(r"\s+"," ",label).strip()
+        if any(k in label for k in ["邮箱","验证","双重","第三方","密码","2FA"]):
+            print("SETTING LINK:", m.group(1), "|", label[:80])
