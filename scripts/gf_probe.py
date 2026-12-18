@@ -50,6 +50,34 @@ for tag, i1, i2, j1, j2 in sm.get_opcodes():
 # inspect new-version form fields
 r = opener.open(base + "/scripts/611630/versions/new", timeout=30)
 h = body(r)
-print("new version final:", r.geturl(), "len", len(h))
+print("page len", len(h))
 for name in re.findall(r'<(?:textarea|input|select)[^>]*name="([^"]+)"', h, re.I)[:40]:
     print("field:", name)
+
+# check script visibility / public page / search listing
+for label, path in [
+    ("page", "/scripts/611630"),
+    ("search_name", "/scripts?q=" + urllib.parse.quote("网课答题助手")),
+    ("search_author", "/scripts?q=" + urllib.parse.quote("cjtfky1688")),
+]:
+    try:
+        r = opener.open(base + path, timeout=30)
+        html = body(r)
+        print(f"CHECK {label}: status={r.status} url={r.geturl()} len={len(html)} has611630={html.count('611630')}")
+        low = html.lower()
+        for kw in ["unlisted", "pending", "deleted", "noindex", "comments", "review", "moderation", "flagged", "blocked"]:
+            c = low.count(kw)
+            if c:
+                print(f"  kw {kw}: {c}")
+        if label == "page":
+            for kw in ["评论", "讨论", "举报", "还原", "删除", "scripts/list", "script-show"]:
+                print(f"  pagekw {kw}: {html.count(kw)}")
+            m = re.search(r'<meta name="description" content="([^"]*)"', html, re.I)
+            print("  meta:", (m.group(1)[:240] if m else ""))
+            for m in re.finditer(r'<(?:div|p|span|li)[^>]*class="[^"]*(?:warning|alert|notice|error)[^"]*"[^>]*>(.*?)</', html, re.S | re.I):
+                t = re.sub(r'<[^>]+>', ' ', m.group(1))
+                t = re.sub(r'\s+', ' ', t).strip()
+                if t:
+                    print("  alert:", t[:220])
+    except Exception as e:
+        print(f"CHECK {label}: ERROR {e}")
