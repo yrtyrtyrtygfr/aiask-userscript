@@ -8,15 +8,14 @@ def get(path):
         return r.status, r.geturl(), r.read().decode("utf-8", "ignore")
     except urllib.error.HTTPError as e:
         return e.code, path, e.read().decode("utf-8", "ignore")
-for path in ["/zh-CN/script_versions/new", "/en/script_versions/new", "/zh-CN/users/1880132qq.com", "/zh-CN/scripts/611630"]:
-    st, url, html = get(path)
-    print("="*20, path, st, url, len(html))
-    print("has new_script_version:", "new_script_version" in html, "| has textarea:", "<textarea" in html)
-    for m in re.findall(r'<form[^>]*>', html, re.I): print("FORM:", m[:220])
-    for m in re.findall(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, re.S):
-        label=re.sub(r"<[^>]+>"," ",m[1]); label=re.sub(r"\s+"," ",label).strip()
-        if any(k in m[0] for k in ["script","new","版本","发布"]) and label:
-            print("LINK:", m[0][:120], "|", label[:60])
-    txt=re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>|<nav[\s\S]*?</nav>"," ",html,flags=re.I)
-    txt=re.sub(r"<[^>]+>"," ",txt); txt=re.sub(r"\s+"," ",txt).strip()
-    print("TEXT:", txt[:1200])
+st, url, html = get("/zh-CN/script_versions/new")
+print("STATUS", st, url, len(html))
+txt=re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>"," ",html,flags=re.I)
+# isolate main content if present
+m=re.search(r"<main[\s\S]*?</main>", txt, re.I)
+if m: txt=m.group(0)
+txt=re.sub(r"<[^>]+>"," ",txt); txt=re.sub(r"\s+"," ",txt).strip()
+print("TEXT:", txt[:4000])
+print("ALL CLASSES IDS:", re.findall(r'class="([^"]*(?:notice|alert|error|warning|message)[^"]*)"', html, re.I)[:10])
+for m in re.finditer(r'<[^>]+class="[^"]*(?:notice|alert|error|warning|message)[^"]*"[^>]*>([\s\S]*?)</(?:div|p|span|li)>', html, re.I):
+    t=re.sub(r"<[^>]+>"," ",m.group(1)); print("MSG:", re.sub(r"\s+"," ",t).strip()[:500])
