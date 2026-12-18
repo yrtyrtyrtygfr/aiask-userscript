@@ -1,0 +1,28 @@
+name: GF Tunnel Proxy
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  tunnel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start proxy and quick tunnel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          python3 scripts/gf_tunnel_proxy.py 8080 > proxy.log 2>&1 &
+          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate > cf.log 2>&1 &
+          URL=""
+          for i in $(seq 1 40); do
+            URL=$(grep -o 'https://[a-zA-Z0-9-]*\.trycloudflare\.com' cf.log | head -1 || true)
+            [ -n "$URL" ] && break
+            sleep 1
+          done
+          echo "TUNNEL_URL=$URL"
+          if [ -z "$URL" ]; then cat cf.log; exit 1; fi
+          TUNNEL_URL="$URL" python3 scripts/gf_update_tunnel.py
+          sleep 1500
