@@ -36,7 +36,9 @@ for href in re.findall(r'href="([^"]+)"', h):
 
 candidate = None
 for u in links:
-    if u.startswith('/'):
+    if u.startswith('//'):
+        u = 'https:' + u
+    elif u.startswith('/'):
         u = 'https://greasyfork.org' + u
     if 'update.greasyfork.org' in u or '/code' in u or u.endswith('.user.js'):
         candidate = u
