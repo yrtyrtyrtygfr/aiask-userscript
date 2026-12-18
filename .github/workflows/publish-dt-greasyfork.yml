@@ -17,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Debug GreasyFork pages
+      - name: Publish 智能答题王 to GreasyFork
         env:
           GF_EMAIL: ${{ secrets.GF_EMAIL }}
           GF_PASSWORD: ${{ secrets.GF_PASSWORD }}
+          CHANGELOG: ${{ inputs.changelog }}
         run: |
-          python3 scripts/gf_get_cookie.py > "$RUNNER_TEMP/cookie_raw.txt"
-          python3 scripts/gf_debug.py < "$RUNNER_TEMP/cookie_raw.txt"
+          python3 scripts/gf_publish.py
