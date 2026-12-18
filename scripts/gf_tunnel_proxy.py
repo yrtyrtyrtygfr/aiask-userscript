@@ -47,9 +47,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if lk in ("host", "content-length", "connection", "transfer-encoding", "accept-encoding", "x-upstream-host"):
                 continue
             if lk == "cookie":
-                v = clean_cookie(v)
-                if not v:
-                    continue
+                pass
             headers[k] = v
         headers["Accept-Encoding"] = "identity"
         headers["Host"] = "greasyfork.org"
