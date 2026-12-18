@@ -7,9 +7,6 @@ jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 opener.addheaders = [("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36")]
 
-def get(url):
-    return opener.open(url, timeout=30)
-
 def body(resp):
     return resp.read().decode("utf-8", "ignore")
 
@@ -17,9 +14,10 @@ def text_of(html):
     html = re.sub(r'<(script|style)[^>]*>.*?</\1>', ' ', html, flags=re.S | re.I)
     txt = re.sub(r'<[^>]+>', ' ', html)
     txt = re.sub(r'&nbsp;', ' ', txt)
+    txt = re.sub(r'&#39;', "'", txt)
     return re.sub(r'\s+', ' ', txt).strip()
 
-resp = get(base + "/users/sign_in")
+resp = opener.open(base + "/users/sign_in", timeout=30)
 html = body(resp)
 m = re.search(r'<form[^>]*class="[^"]*new_user[^"]*"[^>]*action="([^"]+)"[^>]*>(.*?)</form>', html, re.S | re.I)
 action = m.group(1) if m else base + "/users/sign_in"
@@ -32,23 +30,24 @@ data = urllib.parse.urlencode({
     "user[remember_me]": "0",
 }).encode()
 req = urllib.request.Request(urllib.parse.urljoin(base + "/users/sign_in", action), data=data, headers={"Referer": base + "/users/sign_in"})
-resp2 = opener.open(req, timeout=30)
-html2 = body(resp2)
-print("POST login:", resp2.status, resp2.geturl(), "cookies", [c.name for c in jar])
-print("PAGE TEXT:", text_of(html2)[:2500])
-print("--- links ---")
-for href, label in re.findall(r'<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', html2, re.S | re.I):
-    label_t = text_of(label)
-    if any(k in (href + label_t).lower() for k in ["2fa", "github", "google", "openid", "sign_in", "password", "登录", "验证", "安全", "两步", "关联", "绑定"]):
-        print(href, "|", label_t[:100])
+opener.open(req, timeout=30)
 
-for path in ["/users/edit_sign_in", "/users/enable_2fa", "/users/webhook-info", "/script_versions/new"]:
+for path in ["/scripts/611630", "/scripts/611630/versions/new", "/scripts/611630/admin", "/scripts/611630/versions/new?locale=en", "/en/scripts/611630/versions/new"]:
+    url = base + path if path.startswith("/scripts") else "https://greasyfork.org" + path
     try:
-        r = get(base + path)
+        r = opener.open(url, timeout=30)
         h = body(r)
-        print("GET", path, "->", r.status, r.geturl(), "len", len(h), "title:", (re.search(r'<title>(.*?)</title>', h, re.S) or [None, None])[1])
         t = text_of(h)
-        if path != "/users/edit_sign_in":
-            print("  text:", t[:500])
+        print("=== GET", url, "->", r.status, r.geturl(), "len", len(h))
+        for pat in [r'<title>(.*?)</title>', r'<h1[^>]*>(.*?)</h1>', r'<h2[^>]*>(.*?)</h2>']:
+            for mm in re.findall(pat, h, re.S | re.I)[:4]:
+                print("  head:", re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', mm)).strip()[:160])
+        forms = re.findall(r'<form[^>]*action="([^"]*)"[^>]*>', h, re.S | re.I)
+        print("  forms:", [re.sub(r'\s+', ' ', x)[:90] for x in forms[:8]])
+        # text after nav: find key markers
+        for kw in ["安全", "2FA", "双重", "版本", "发布", "权限", "无权", "错误", "错误", "禁止", "验证", "维护", "删除", "审核", "脚本被", "sign in", "log in"]:
+            idx = t.find(kw)
+            if idx >= 0:
+                print(f"  kw[{kw}]:", t[max(0, idx-80):idx+220])
     except Exception as e:
-        print("GET", path, "ERROR", repr(e))
+        print("=== GET", url, "ERROR", repr(e))
