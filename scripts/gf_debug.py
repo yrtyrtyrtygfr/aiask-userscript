@@ -10,17 +10,10 @@ def get(path):
     except urllib.error.HTTPError as e:
         return e.code, path, e.read().decode("utf-8", "ignore")
 
-st, url, html = get("/zh-CN/script_versions/new")
-i = html.find("您必须先")
-j = html.find("</section>", i)
-print("SEC:", re.sub(r"\s+", " ", html[i:j])[:5000])
-for path in ["/zh-CN/users", "/zh-CN/users/edit"]:
+for path in ["/zh-CN/users/edit", "/zh-CN/users"]:
     st, url, html = get(path)
-    print("====", path, st, len(html), "final:", url)
-    txt = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>", " ", html, flags=re.I)
-    txt = re.sub(r"<[^>]+>", " ", txt)
-    txt = re.sub(r"\s+", " ", txt).strip()
-    for kw in ["验证", "邮箱", "安全", "登录", "2FA", "第三方"]:
-        pos = txt.find(kw)
-        if pos >= 0:
-            print(kw, ":", txt[max(0, pos - 120):pos + 300])
+    print("====", path, st, len(html))
+    for m in re.finditer(r'name="user\[email\]"|confirm|verify|验证|确认|发送|resend', html, re.I):
+        s = max(0, m.start() - 150)
+        print("CTX:", re.sub(r"\s+", " ", html[s:m.end() + 350])[:550])
+    print("ALERTS:", re.findall(r'<div[^>]*class="[^"]*(?:alert|notice|error)[^"]*"[^>]*>([\s\S]*?)</div>', html, re.I)[:10])
