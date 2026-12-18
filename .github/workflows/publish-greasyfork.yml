@@ -11,10 +11,11 @@ on:
         description: "Version changelog"
         required: true
         default: "v1.0.14 更新：悬浮球移至右侧居中，去掉重复进度显示，只保留底部数字角标"
-      otp:
-        description: "Optional 2FA code"
+      force:
+        description: "Resubmit with --force"
         required: false
-        default: ""
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,19 +39,21 @@ jobs:
         env:
           GF_EMAIL: ${{ secrets.GF_EMAIL }}
           GF_PASSWORD: ${{ secrets.GF_PASSWORD }}
-          GF_OTP: ${{ inputs.otp }}
         run: |
-          if [ -n "$GF_OTP" ]; then
-            gf login --email "$GF_EMAIL" --otp "$GF_OTP"
-          else
-            gf login --email "$GF_EMAIL"
-          fi
+          python3 scripts/gf_get_cookie.py > "$RUNNER_TEMP/gf_cookie.txt"
+          gf login --cookie - < "$RUNNER_TEMP/gf_cookie.txt"
+          rm -f "$RUNNER_TEMP/gf_cookie.txt"
           gf whoami
 
       - name: Publish script
         env:
           SCRIPT_ID: ${{ inputs.script_id }}
           CHANGELOG: ${{ inputs.changelog }}
+          FORCE: ${{ inputs.force }}
         run: |
-          gf publish aiask.user.js --id "$SCRIPT_ID" --changelog "$CHANGELOG"
+          if [ "$FORCE" = "true" ]; then
+            gf publish aiask.user.js --id "$SCRIPT_ID" --changelog "$CHANGELOG" --force
+          else
+            gf publish aiask.user.js --id "$SCRIPT_ID" --changelog "$CHANGELOG"
+          fi
           gf list --json
