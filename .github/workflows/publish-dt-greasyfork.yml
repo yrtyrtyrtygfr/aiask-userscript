@@ -49,16 +49,7 @@ jobs:
           for u in "https://greasyfork.org/en/script_versions/new" "https://greasyfork.org/zh-CN/script_versions/new" "https://greasyfork.org/en/scripts/new" "https://greasyfork.org/en/scripts/611630/versions/new" "https://greasyfork.org/en/users"; do
             echo "=== $u ==="
             curl -s -L --max-time 30 -H "Cookie: _greasyfork_session=$(cat "$RUNNER_TEMP/cookie_raw.txt")" -o /tmp/gfpage.html -w "HTTP %{http_code} final=%{url_effective}\n" "$u"
-            python3 - <<'PY'
-import re
-t=open('/tmp/gfpage.html',encoding='utf-8',errors='ignore').read()
-print('len',len(t),'title',[x.strip()[:120] for x in re.findall(r'<title>(.*?)</title>',t,re.S)[:1]])
-print('has_code_field','script_version[code]' in t,'signin_form','new_user' in t)
-txt=re.sub(r'<script[\s\S]*?</script>|<style[\s\S]*?</style>',' ',t)
-txt=re.sub(r'<[^>]+>',' ',txt)
-txt=re.sub(r'\s+',' ',txt).strip()
-print('TEXT:',txt[:700])
-PY
+            python3 -c "import re; t=open('/tmp/gfpage.html',encoding='utf-8',errors='ignore').read(); print('len',len(t),'title',re.findall(r'<title>(.*?)</title>',t,re.S)[:1]); print('has_code','script_version[code]' in t,'signin','new_user' in t); txt=re.sub(r'<[^>]+>',' ',re.sub(r'<script[\s\S]*?</script>|<style[\s\S]*?</style>',' ',t)); print('TEXT:',re.sub(r'\s+',' ',txt).strip()[:600])"
           done
 
       - name: Publish script
