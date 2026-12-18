@@ -1,0 +1,54 @@
+name: Publish 智能答题王 to GreasyFork
+
+on:
+  workflow_dispatch:
+    inputs:
+      script_id:
+        description: "GreasyFork script id (leave empty to create new script)"
+        required: false
+        default: ""
+      changelog:
+        description: "Version changelog"
+        required: true
+        default: "v1.0.0 首个正式外发版本"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install GreasyFork CLI
+        run: npm install -g @greasyfork/cli
+
+      - name: Login to GreasyFork
+        env:
+          GF_EMAIL: ${{ secrets.GF_EMAIL }}
+          GF_PASSWORD: ${{ secrets.GF_PASSWORD }}
+        run: |
+          python3 scripts/gf_get_cookie.py > "$RUNNER_TEMP/gf_cookie.txt"
+          gf login --cookie - < "$RUNNER_TEMP/gf_cookie.txt"
+          rm -f "$RUNNER_TEMP/gf_cookie.txt"
+          gf whoami
+
+      - name: Publish script
+        env:
+          SCRIPT_ID: ${{ inputs.script_id }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          if [ -n "$SCRIPT_ID" ]; then
+            gf publish dt/independent.user.js --id "$SCRIPT_ID" --changelog "$CHANGELOG" --force
+          else
+            gf publish dt/independent.user.js --changelog "$CHANGELOG" --force
+          fi
+          echo "--- OWN SCRIPTS ---"
+          gf list --json
