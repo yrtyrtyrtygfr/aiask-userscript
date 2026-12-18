@@ -1,26 +1,10 @@
-name: Publish 智能答题王 to GreasyFork
-on:
-  workflow_dispatch:
-    inputs:
-      script_id:
-        description: "GreasyFork script id (leave empty to create new script)"
-        required: false
-        default: ""
-      changelog:
-        description: "Version changelog"
-        required: true
-        default: "v1.0.0 首个正式外发版本"
+name: Debug signin
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  publish:
+  run:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Publish 智能答题王 to GreasyFork
-        env:
-          GF_EMAIL: ${{ secrets.GF_EMAIL }}
-          GF_PASSWORD: ${{ secrets.GF_PASSWORD }}
-          CHANGELOG: ${{ inputs.changelog }}
-        run: |
-          python3 scripts/gf_publish.py
+      - run: python3 scripts/gf_debug_signin.py
