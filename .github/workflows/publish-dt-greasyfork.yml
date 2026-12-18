@@ -37,7 +37,6 @@ jobs:
         run: |
           python3 scripts/gf_get_cookie.py > "$RUNNER_TEMP/gf_cookie.txt"
           gf login --cookie - < "$RUNNER_TEMP/gf_cookie.txt"
-          rm -f "$RUNNER_TEMP/gf_cookie.txt"
           gf whoami
 
       - name: Debug GreasyFork pages
@@ -46,17 +45,14 @@ jobs:
           GF_PASSWORD: ${{ secrets.GF_PASSWORD }}
         run: |
           python3 scripts/gf_get_cookie.py > "$RUNNER_TEMP/cookie_raw.txt"
-          for u in "https://greasyfork.org/en/script_versions/new" "https://greasyfork.org/zh-CN/script_versions/new" "https://greasyfork.org/en/scripts/new" "https://greasyfork.org/en/scripts/611630/versions/new" "https://greasyfork.org/en/users"; do
-            echo "=== $u ==="
-            curl -s -L --max-time 30 -H "Cookie: _greasyfork_session=$(cat "$RUNNER_TEMP/cookie_raw.txt")" -o /tmp/gfpage.html -w "HTTP %{http_code} final=%{url_effective}\n" "$u"
-            python3 -c "import re; t=open('/tmp/gfpage.html',encoding='utf-8',errors='ignore').read(); print('len',len(t),'title',re.findall(r'<title>(.*?)</title>',t,re.S)[:1]); print('has_code','script_version[code]' in t,'signin','new_user' in t); txt=re.sub(r'<[^>]+>',' ',re.sub(r'<script[\s\S]*?</script>|<style[\s\S]*?</style>',' ',t)); print('TEXT:',re.sub(r'\s+',' ',txt).strip()[:600])"
-          done
+          python3 scripts/gf_debug.py < "$RUNNER_TEMP/cookie_raw.txt"
 
       - name: Publish script
         env:
           SCRIPT_ID: ${{ inputs.script_id }}
           CHANGELOG: ${{ inputs.changelog }}
         run: |
+          gf login --cookie - < "$RUNNER_TEMP/gf_cookie.txt"
           if [ -n "$SCRIPT_ID" ]; then
             gf publish dt/independent.user.js --id "$SCRIPT_ID" --changelog "$CHANGELOG" --force
           else
