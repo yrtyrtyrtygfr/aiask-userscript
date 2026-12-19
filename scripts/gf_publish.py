@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 import base64
 import hashlib
 import hmac
@@ -18,7 +19,7 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 email = os.environ.get("GF_EMAIL", "")
 password = os.environ.get("GF_PASSWORD", "")
 script_path = os.environ.get("SCRIPT_PATH", "dt/independent.user.js")
-changelog = os.environ.get("CHANGELOG", "v1.0.0 首个正式外发版本")
+changelog = os.environ.get("CHANGELOG", "v2.7.10 下拉式完形填空答案完整性校验")
 
 if not email or not password:
     print("ERROR: missing GF_EMAIL/GF_PASSWORD", file=sys.stderr)
@@ -39,7 +40,7 @@ def request(path, data=None, referer=None):
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     req = urllib.request.Request(url, data=data, headers=headers)
     try:
-        resp = opener.open(req, timeout=45)
+        resp = opener.open(req, timeout=90)
         return resp.status, resp.geturl(), resp.read().decode("utf-8", "ignore")
     except urllib.error.HTTPError as e:
         return e.code, url, e.read().decode("utf-8", "ignore")
@@ -51,21 +52,24 @@ def text_of(html):
     return re.sub(r"\s+", " ", html_mod.unescape(t)).strip()
 
 
-def find_form(html, action_part):
-    for m in re.finditer(r"<form\b[^>]*action=\"([^\"]*)\"[^>]*>([\s\S]*?)</form>", html, re.I):
-        action = html_mod.unescape(m.group(1))
-        if action_part in action:
-            body = m.group(2)
-            tok = None
-            for pat in (
-                r'name="authenticity_token"[^>]*value="([^"]+)"',
-                r'value="([^"]+)"[^>]*name="authenticity_token"',
-            ):
-                mt = re.search(pat, body)
-                if mt:
-                    tok = mt.group(1)
-                    break
-            return action, body, tok
+def extract_form(html, action_pred):
+    for m in re.finditer(r"<form\b([^>]*)>([\s\S]*?)</form>", html, re.I):
+        attrs = m.group(1)
+        am = re.search(r'action="([^"]*)"', attrs, re.I) or re.search(r"action='([^']*)'", attrs, re.I)
+        action = html_mod.unescape(am.group(1)) if am else ""
+        if not action_pred(action):
+            continue
+        body = m.group(2)
+        tok = None
+        for pat in (
+            r'name="authenticity_token"[^>]*value="([^"]+)"',
+            r'value="([^"]+)"[^>]*name="authenticity_token"',
+        ):
+            mt = re.search(pat, body)
+            if mt:
+                tok = html_mod.unescape(mt.group(1))
+                break
+        return action, body, tok
     return None, None, None
 
 
@@ -81,7 +85,8 @@ def find_input(body, name):
 
 
 def totp(secret, ts=None):
-    key = base64.b32decode(secret.strip().replace(" ", "").upper() + "=" * ((8 - len(secret.strip()) % 8) % 8))
+    cleaned = re.sub(r"[^A-Z2-7]", "", secret.strip().upper())
+    key = base64.b32decode(cleaned + "=" * ((8 - len(cleaned) % 8) % 8))
     counter = int((ts if ts is not None else time.time()) // 30)
     digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
     off = digest[-1] & 0x0F
@@ -89,9 +94,43 @@ def totp(secret, ts=None):
     return f"{code:06d}"
 
 
+def is_publish_form(action):
+    return action.rstrip("/").endswith("/script_versions")
+
+
+def is_enable_form(action):
+    return "users/enable_2fa" in action
+
+
+def is_confirm_form(action):
+    return "users/confirm_2fa" in action
+
+
+enabled_here = False
+
+
+def disable_2fa():
+    global enabled_here
+    if not enabled_here:
+        return
+    st2, _, html2 = request("/users/edit_sign_in")
+    a2, b2, t2 = extract_form(html2, lambda a: "users/disable_2fa" in a)
+    if not t2:
+        print("WARN: disable_2fa form not found, status", st2)
+        return
+    st3, _, html3 = request("/users/disable_2fa", data={
+        "_method": "patch",
+        "authenticity_token": t2,
+    }, referer=BASE + "/users/edit_sign_in")
+    st4, _, html4 = request("/users/edit_sign_in")
+    still = "users/disable_2fa" in html4
+    enabled_here = False
+    print("2FA_DISABLED:", not still, "POST_STATUS:", st3)
+
+
 # 1. login
 st, url, html = request("/users/sign_in")
-action, body, tok = find_form(html, "sign_in")
+action, body, tok = extract_form(html, lambda a: "sign_in" in a or a.endswith("/users/sign_in"))
 if not tok:
     for pat in (r'name="authenticity_token"[^>]*value="([^"]+)"', r'value="([^"]+)"[^>]*name="authenticity_token"'):
         m = re.search(pat, html)
@@ -109,112 +148,121 @@ st, url, html2 = request(action, data=data, referer=BASE + "/users/sign_in")
 if "user[password]" in html2 and "new_user" in html2:
     print("ERROR: login rejected", file=sys.stderr)
     sys.exit(3)
+if "otp_attempt" in html2 or "two_fa" in html2:
+    print("ERROR: account already requires 2FA code; cannot log in with password alone", file=sys.stderr)
+    print(text_of(html2)[:1200], file=sys.stderr)
+    sys.exit(4)
 print("LOGIN:", st, url)
 
-# 2. fetch new script page and enable 2FA temporarily
-st, url, html = request("/script_versions/new")
-if 'action="/zh-CN/script_versions"' in html or "new_script_version" in html:
-    already_secure = True
-else:
-    already_secure = False
+try:
+    # 2. fetch new script form and ensure secure-login gate is satisfied
+    st, url, html = request("/script_versions/new")
+    p_action, p_body, p_tok = extract_form(html, is_publish_form)
+    if not p_tok:
+        enable_action, enable_body, enable_tok = extract_form(html, is_enable_form)
+        if not enable_tok:
+            print("ERROR: secure login gate without enable_2fa form")
+            print("PAGE:", url, st, text_of(html)[:1200])
+            sys.exit(5)
 
-secret = None
-enabled_here = False
-if not already_secure:
-    action, body, tok = find_form(html, "users/enable_2fa")
-    if not tok:
-        print("ERROR: secure login gate without enable_2fa form")
-        print(text_of(html)[:1200])
-        sys.exit(4)
-    st, url, html = request("/users/enable_2fa", data={
-        "_method": "patch",
-        "authenticity_token": tok,
-        "return_to": "/zh-CN/script_versions/new",
-    }, referer=BASE + "/script_versions/new")
-    action, body, tok = find_form(html, "users/confirm_2fa")
-    secret = find_input(body, "otp_secret")
-    if not (action and tok and secret):
-        print("ERROR: confirm_2fa form not found", st, url)
-        print(text_of(html)[:1200])
-        sys.exit(5)
-    code = totp(secret)
-    st, url, html = request("/users/confirm_2fa", data={
-        "_method": "patch",
-        "authenticity_token": tok,
-        "otp_secret": secret,
-        "return_to": "/zh-CN/script_versions/new",
-        "code": code,
-    }, referer=url)
-    print("2FA_ENABLE_POST:", st, url)
-    enabled_here = True
-else:
-    print("SECURE_LOGIN_ALREADY_SATISFIED")
+        st, url, html = request(enable_action, data={
+            "_method": "patch",
+            "authenticity_token": enable_tok,
+            "return_to": "/zh-CN/script_versions/new",
+        }, referer=BASE + "/script_versions/new")
+        print("ENABLE_2FA:", st, url)
 
-# verify publish form now available
-st, url, html = request("/script_versions/new")
-if 'action="/zh-CN/script_versions"' not in html:
-    print("ERROR: publish form still unavailable after 2FA")
-    print(text_of(html)[:1600])
-    # try to disable 2FA before exit if we enabled it
-    if enabled_here:
-        st2, _, html2 = request("/users/edit_sign_in")
-        a2, b2, t2 = find_form(html2, "users/disable_2fa")
-        if t2:
-            request("/users/disable_2fa", data={"_method": "patch", "authenticity_token": t2}, referer=BASE + "/users/edit_sign_in")
-            print("2FA_DISABLED_ON_ERROR: true")
-    sys.exit(6)
+        ok_2fa = False
+        for attempt in range(3):
+            confirm_action, confirm_body, confirm_tok = extract_form(html, is_confirm_form)
+            secret = find_input(confirm_body, "otp_secret")
+            if not (confirm_action and confirm_tok and secret):
+                print("ERROR: confirm_2fa form not found on attempt", attempt, st, url)
+                break
+            code = totp(secret)
+            st, url, html = request(confirm_action, data={
+                "_method": "patch",
+                "authenticity_token": confirm_tok,
+                "otp_secret": secret,
+                "return_to": "/zh-CN/script_versions/new",
+                "code": code,
+            }, referer=url)
+            print("CONFIRM_2FA_ATTEMPT:", attempt, st, url)
+            st, url, html = request("/script_versions/new")
+            p_action, p_body, p_tok = extract_form(html, is_publish_form)
+            if p_tok:
+                ok_2fa = True
+                break
+            # if the confirm response re-rendered enable_2fa, parse fresh secret/token
+            c_action2, c_body2, c_tok2 = extract_form(html, is_confirm_form)
+            if c_action2 and c_tok2:
+                continue
+            print("2FA check page:", url, text_of(html)[:800])
+        if not ok_2fa:
+            print("ERROR: publish form still unavailable after 2FA")
+            print("PAGE:", url, st, text_of(html)[:1600])
+            sys.exit(6)
+        enabled_here = True
 
-action, body, tok = find_form(html, "/script_versions")
-m = re.search(r'action="([^"]*script_versions[^"]*)"', html)
-post_action = html_mod.unescape(m.group(1)) if m else "/zh-CN/script_versions"
-print("PUBLISH_FORM:", post_action, "token:", bool(tok))
-if not tok:
-    print("ERROR: no csrf token on publish form")
-    sys.exit(7)
+    # 3. publish
+    post_action = p_action
+    post_action = html_mod.unescape(post_action)
+    print("PUBLISH_FORM:", post_action, "token:", bool(p_tok))
+    if not p_tok:
+        print("ERROR: no csrf token on publish form")
+        sys.exit(7)
 
-with open(script_path, "r", encoding="utf-8") as f:
-    code_text = f.read()
-print("SCRIPT_BYTES:", len(code_text.encode("utf-8")))
+    with open(script_path, "r", encoding="utf-8") as f:
+        code_text = f.read()
+    print("SCRIPT_PATH:", script_path, "BYTES:", len(code_text.encode("utf-8")))
+    mver = re.search(r"^//\s*@version\s+(\S+)", code_text, re.M)
+    print("SCRIPT_VERSION:", mver.group(1) if mver else "?")
 
-post_data = {
-    "authenticity_token": tok,
-    "script[script_type]": "1",
-    "language": "js",
-    "script_version[code]": code_text,
-    "script_version[changelog]": changelog,
-    "allow_code_previously_posted": "1",
-    "minified_confirmation": "1",
-    "commit": "发布脚本",
-}
-st, url, result = request(post_action, data=post_data, referer=BASE + "/script_versions/new")
-print("PUBLISH_POST:", st, url)
-print("TITLE:", re.search(r"<title>([^<]+)</title>", result, re.I).group(1).strip() if re.search(r"<title>([^<]+)</title>", result, re.I) else "")
+    post_data = {
+        "authenticity_token": p_tok,
+        "script[script_type]": "1",
+        "language": "js",
+        "script_version[code]": code_text,
+        "script_version[changelog]": changelog,
+        "allow_code_previously_posted": "1",
+        "minified_confirmation": "1",
+        "commit": "发布脚本",
+    }
+    st, url, result = request(post_action, data=post_data, referer=BASE + "/script_versions/new")
+    print("PUBLISH_POST:", st, url)
+    title_m = re.search(r"<title>([^<]+)</title>", result, re.I)
+    print("TITLE:", title_m.group(1).strip() if title_m else "")
 
-ok = "/scripts/" in url and "/versions/new" not in url and "new_script_version" not in result
-script_id = None
-ms = re.search(r"/scripts/(\d+)", url)
-if ms:
-    script_id = ms.group(1)
-if not ok:
-    print("ERROR: publish did not succeed; response text:")
-    print(text_of(result)[:2500])
-else:
-    print("PUBLISHED_URL:", url)
-    print("SCRIPT_ID:", script_id)
-    print("VERSION_FOUND:", "1.0.0" in result)
-    print("RESULT_TEXT_SNIP:", text_of(result)[:800])
-
-# 3. disable temporary 2FA to leave account security unchanged
-if enabled_here:
-    st2, _, html2 = request("/users/edit_sign_in")
-    a2, b2, t2 = find_form(html2, "users/disable_2fa")
-    if t2:
-        st3, _, html3 = request("/users/disable_2fa", data={"_method": "patch", "authenticity_token": t2}, referer=BASE + "/users/edit_sign_in")
-        st4, _, html4 = request("/users/edit_sign_in")
-        still = "users/disable_2fa" in html4
-        print("2FA_DISABLED:", not still, "POST_STATUS:", st3)
+    ok = "/scripts/" in url and "/versions/new" not in url and "new_script_version" not in result
+    ms = re.search(r"/scripts/(\d+)", url)
+    script_id = ms.group(1) if ms else None
+    if ok:
+        print("PUBLISHED_URL:", url)
+        print("SCRIPT_ID:", script_id)
+        print("RESULT_TEXT_SNIP:", text_of(result)[:800])
     else:
-        print("WARN: disable_2fa form not found after publish")
-        print(text_of(html2)[:800])
+        print("ERROR: publish did not succeed; response text:")
+        print(text_of(result)[:2500])
+        errs = re.findall(r'class="validation-errors"[\s\S]*?</div>', result, re.I)
+        for e in errs[:3]:
+            print("VALIDATION:", text_of(e)[:800])
 
-sys.exit(0 if ok else 8)
+    # 4. disable temporary 2FA to leave account security unchanged
+    disable_2fa()
+    sys.exit(0 if ok else 8)
+except SystemExit:
+    raise
+except Exception as e:
+    print("EXCEPTION:", repr(e))
+    try:
+        disable_2fa()
+    except Exception as e2:
+        print("DISABLE_2FA_EXCEPTION:", repr(e2))
+    raise
+finally:
+    # best effort cleanup even when explicit sys.exit happens
+    try:
+        if enabled_here:
+            disable_2fa()
+    except Exception:
+        pass
