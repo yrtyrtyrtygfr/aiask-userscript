@@ -1,17 +1,16 @@
 // ==UserScript==
 // @name         智能答题王
 // @namespace    https://aitwo.icu/dt/independent
-// @version      1.0.0
-// @description  智能答题王：自动识别并作答当前页面试题，支持自动答题、自动跳转、跳过已作答与无答案随机作答；悬浮球与面板可自由拖动，支持浅色/深色主题，头部显示账号与积分；支持用户填写三方 OpenAI 兼容 API 并自动识别模型，未配置时由系统云端 AI 兜底；本地缓存、云端题库与一之题库代理，覆盖 40+ 继续教育平台。只作答，不自动交卷。
+// @version      2.7.10
+// @description  全平台网课答题助手，一键解析当前页面试题并获取答案，支持作业 / 考试 / 章节测验的自动收录与答题。已适配【超星学习通、知到智慧树、中国大学MOOC、职教云·智慧职教、云班课、国家开放大学、广东开放大学、上海开放大学、江苏开放大学、云南开放大学、四川开放大学、云上河开、安徽继续教育、河南继续教育、武汉理工继续教育、东北财经大学成教、芯位教育、青书学堂、优课在线UOOC、西财在线、华医网、麦能网、良师在线、川农在线、成教云、电大中专、京人平台、北京联大学堂、绎通继教云、继教云、继教在线、学起Plus、日照专业技术人员继续教育、亿学宝、文顶在线、柠檬文才、春风雨、出头系统、云幕学苑、21tb、168网校、learnin、广西自考助学、UMU互动平台】等 40+ 平台，更多平台持续适配中... 答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。
 // @author       aitwo.icu
 // @license      MIT
 // @homepageURL  https://aitwo.icu/dt/
 // @supportURL   https://aitwo.icu/dt/feedback.html
-// @updateURL    https://aitwo.icu/dt/independent.user.js
-// @downloadURL  https://aitwo.icu/dt/independent.user.js
-// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=1.0.0
+// @icon         https://aitwo.icu/dt/assets/icon-128.png?v=2.7.10
 // @antifeature  payment  脚本包含积分充值与付费题库/AI 功能
 // @antifeature  membership  部分云端功能需要登录账号
+// @antifeature  tracking  答题结果会自动上传到 aitwo.icu 题库，可在设置中关闭
 // @tag          智能答题王
 // @tag          网课
 // @tag          答题助手
@@ -301,12 +300,12 @@
   App.meta = {
     name: '智能答题王',
     edition: '独立版',
-    version: '1.0.0',
+    version: '2.7.10',
     author: 'aitwo.icu',
     homepage: 'https://aitwo.icu/dt/',
     updateFile: 'independent.user.js',
     description:
-      '智能答题王：自动识别当前页面试题并填写，支持自动答题、自动跳转、跳过已作答与无答案随机作答；悬浮球与面板可自由拖动，支持浅色/深色主题，头部实时显示账号与积分；支持填写自己的三方 OpenAI 兼容 API 并自动识别模型，未配置时由系统云端 AI 兜底；本地缓存、云端题库与一之题库代理，覆盖 40+ 网课与继续教育平台。只填写答案，不自动交卷。',
+      '智能答题王：自动识别当前页面试题并填写，支持自动答题、自动跳转、跳过已作答与无答案随机作答；悬浮球与面板可自由拖动，支持浅色/深色主题，头部实时显示账号与积分；支持填写自己的三方 OpenAI 兼容 API，未配置时由系统云端 AI 兜底；本地缓存、云端题库与一之题库代理，覆盖 40+ 网课与继续教育平台。只填写答案，不自动交卷。答题结果会自动上传到 aitwo.icu 题库（可在设置中关闭）；登录账号时用户名密码及三方 API Key 会明确发送至脚本配置的后端地址。',
     disclaimer: '本脚本仅供学习研究，请勿用于非法用途；提交前请自行核对答案。',
   };
   App.utils = {
@@ -618,7 +617,10 @@
     const options = Array.isArray(q.options)
       ? q.options.map((o) => utils.normalizeKeyText(typeof o === 'string' ? o : o.text || '')).join('|')
       : '';
-    return md5(`${type}::${stem}::${options}`);
+    const matching = q && q.matching && Array.isArray(q.matching.rows)
+      ? `::${q.matching.rows.map((r) => utils.normalizeKeyText(String((r && r.desc) || ''))).join('|')}`
+      : '';
+    return md5(`${type}::${stem}::${options}${matching}`);
   }
 
   function createStorage() {
@@ -713,6 +715,7 @@
     '7': '计算题',
     '8': '其他',
     '15': '阅读理解',
+    matching: '匹配题',
   };
 
   const TRUE_WORDS = ['对', '正确', '真', 'true', 't', '√', '✓', '1', '是', 'yes', 'y', 'right', 'correct'];
@@ -775,9 +778,220 @@
   }
 
   function optionTextsOf(q) {
-    return (q && Array.isArray(q.options) ? q.options : []).map((o) =>
+    const base = (q && Array.isArray(q.options) ? q.options : []).map((o) =>
       typeof o === 'string' ? o : String((o && (o.text || o.label || o.value)) || '')
     );
+    if (q && String(q.type) === 'matching' && q.matching && Array.isArray(q.matching.rows)) {
+      return [...q.matching.rows.map((r) => String((r && r.desc) || '')), ...base];
+    }
+    return base;
+  }
+
+  function matchingRowsOf(q) {
+    return q && q.matching && Array.isArray(q.matching.rows) ? q.matching.rows : [];
+  }
+
+  function matchingOptionsOf(q) {
+    if (q && q.matching && Array.isArray(q.matching.options) && q.matching.options.length) return q.matching.options;
+    return q && Array.isArray(q.options) ? q.options : [];
+  }
+
+  function resolveMatchingOption(q, item) {
+    const opts = matchingOptionsOf(q);
+    let raw = String(item == null ? '' : item).trim();
+    if (!raw) return null;
+    raw = raw.replace(/^\s*[\(（\[]?\d{1,2}[\)）\]]?\s*[\.、．:：)）\-—]\s*/, '').trim() || raw;
+    if (/^[A-Za-z]$/.test(raw)) {
+      const idx = raw.toUpperCase().charCodeAt(0) - 65;
+      if (idx >= 0 && idx < opts.length) return opts[idx];
+    }
+    const norm = (s) => utils.normalizeKeyText(String(s || '')).toLowerCase();
+    const rawNorm = norm(raw);
+    if (!rawNorm) return null;
+    let found = opts.find((o) => o && String(o.id != null ? o.id : '').trim() === raw);
+    if (found) return found;
+    found = opts.find((o) => norm(o && o.text) === rawNorm);
+    if (found) return found;
+    found = opts.find((o) => o && o.letter && norm(o.letter) === rawNorm);
+    if (found) return found;
+    if (rawNorm.length >= 2) {
+      found = opts.find((o) => {
+        const no = norm(o && o.text);
+        if (!no || no.length < 2) return false;
+        return no === rawNorm || rawNorm.includes(no) || no.includes(rawNorm);
+      });
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function normalizeMatchingInput(q, input) {
+    const rows = matchingRowsOf(q);
+    const finish = (arr) => {
+      const out = [];
+      for (const it of Array.isArray(arr) ? arr : []) {
+        if (it == null) continue;
+        const s = String(it).trim();
+        if (!s) continue;
+        const opt = resolveMatchingOption(q, s);
+        out.push(opt ? String(opt.text || '') : s);
+      }
+      return out;
+    };
+
+    if (typeof input === 'string') {
+      const t = input.trim();
+      if (!t) return [];
+      if (t[0] === '[' || t[0] === '{' || t[0] === '"') {
+        const parsed = utils.safeJsonParse(t, null);
+        if (parsed !== null) return normalizeMatchingInput(q, parsed);
+      }
+      const numbered = new Array(rows.length || 0).fill('');
+      let gotNumbered = false;
+      const re = /^(?:第?\s*)?(\d{1,2})\s*[\.、．:：)）\-—]\s*(.+)$/;
+      for (const line of t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+        const mm = line.match(re);
+        if (!mm) continue;
+        const idx = parseInt(mm[1], 10) - 1;
+        if (idx >= 0 && (!rows.length || idx < rows.length)) {
+          numbered[idx] = mm[2].trim();
+          gotNumbered = true;
+        }
+      }
+      if (gotNumbered) return finish(numbered);
+      const plainLines = t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (plainLines.length > 1) return finish(plainLines.map((s) => s.replace(/^[-*•]\s*/, '').trim()));
+      if (!/[\r\n]/.test(t) && /\d{1,2}\s*[\.、．:：)）\-—]\s*[A-Za-z]/.test(t)) {
+        const pairs = [];
+        const rx = /(\d{1,2})\s*[\.、．:：)）\-—]\s*([A-Za-z]{1,2})/g;
+        let mm;
+        while ((mm = rx.exec(t))) pairs[parseInt(mm[1], 10) - 1] = mm[2];
+        if (pairs.filter(Boolean).length) return finish(pairs);
+      }
+      const tokens = t.split(/\s*(?:\||;|；)\s*/).map((s) => s.trim()).filter(Boolean);
+      if (tokens.length > 1) return finish(tokens);
+      const comma = t.split(/\s*[,，]\s*/).map((s) => s.trim()).filter(Boolean);
+      if (comma.length > 1 && (!rows.length || comma.length >= rows.length)) return finish(comma);
+      const words = t.split(/\s+/).map((s) => s.trim()).filter(Boolean);
+      if (words.length > 1 && (!rows.length || words.length === rows.length)) {
+        const matchedWords = words.filter((w) => resolveMatchingOption(q, w)).length;
+        if (!rows.length || matchedWords >= Math.max(1, rows.length - 1)) return finish(words);
+      }
+      return finish([t]);
+    }
+
+    if (Array.isArray(input)) {
+      const arr = [];
+      for (const it of input) {
+        if (it && typeof it === 'object') {
+          const val = it.answer != null ? it.answer
+            : it.right != null ? it.right
+              : it.match != null ? it.match
+                : it.target != null ? it.target
+                  : it.value != null ? it.value
+                    : it.correct != null ? it.correct
+                      : it.text != null ? it.text : '';
+          const left = it.left != null ? it.left
+            : it.question != null ? it.question
+              : it.desc != null ? it.desc
+                : it.stem != null ? it.stem
+                  : it.item != null ? it.item : '';
+          if (left && rows.length) {
+            const ln = utils.normalizeKeyText(String(left));
+            const idx = rows.findIndex((r) => {
+              const rn = utils.normalizeKeyText(String((r && r.desc) || ''));
+              return rn && ln && (rn === ln || rn.includes(ln) || ln.includes(rn));
+            });
+            if (idx >= 0 && !arr[idx]) {
+              arr[idx] = String(val);
+              continue;
+            }
+          }
+          arr.push(String(val));
+        } else {
+          arr.push(String(it == null ? '' : it));
+        }
+      }
+      return finish(arr);
+    }
+
+    if (input && typeof input === 'object') {
+      if (input.answer != null) return normalizeMatchingInput(q, input.answer);
+      if (input.answers != null) return normalizeMatchingInput(q, input.answers);
+      if (input.result != null) return normalizeMatchingInput(q, input.result);
+      const keys = Object.keys(input);
+      if (rows.length && keys.length) {
+        const arr = new Array(rows.length).fill('');
+        let gotMapping = false;
+        for (const k of keys) {
+          const rawVal = input[k];
+          const val = rawVal && typeof rawVal === 'object'
+            ? (rawVal.answer != null ? rawVal.answer : rawVal.right != null ? rawVal.right : rawVal.value != null ? rawVal.value : rawVal.text != null ? rawVal.text : '')
+            : rawVal;
+          let idx = -1;
+          if (/^\d+$/.test(k)) {
+            const n = parseInt(k, 10);
+            if (n >= 1 && n <= rows.length) idx = n - 1;
+          }
+          if (idx < 0) {
+            const kn = utils.normalizeKeyText(k);
+            idx = rows.findIndex((r) => {
+              const rn = utils.normalizeKeyText(String((r && r.desc) || ''));
+              return rn && kn && (rn === kn || rn.includes(kn) || kn.includes(rn));
+            });
+          }
+          if (idx >= 0) {
+            arr[idx] = String(val == null ? '' : val);
+            gotMapping = true;
+          }
+        }
+        if (gotMapping) return finish(arr);
+      }
+      return finish(keys.map((k) => input[k]));
+    }
+    return [];
+  }
+
+  function matchingAnswerComplete(q, ans) {
+    if (String(q && q.type) !== 'matching') return true;
+    const rows = matchingRowsOf(q);
+    if (!rows.length) return Array.isArray(ans) && ans.length > 0;
+    if (!Array.isArray(ans) || ans.length < rows.length) return false;
+    for (let i = 0; i < rows.length; i++) {
+      if (!resolveMatchingOption(q, ans[i])) return false;
+    }
+    return true;
+  }
+
+  function fillBlankCount(q) {
+    if (String(q && q.type) !== '2') return 0;
+    const inputs = Array.isArray(q && q.inputs) ? q.inputs : [];
+    if (!inputs.length) return 0;
+    let count = 0;
+    for (const it of inputs) {
+      if (!it) continue;
+      if (it.kind === 'select' || it.kind === 'custom-select') {
+        count++;
+      } else if (it.kind === 'text') {
+        count++;
+      } else if (it.kind === 'textarea') {
+        const el = it.el;
+        const cls = String((el && el.className) || '');
+        const isRich =
+          /short-answer-take/i.test(cls) ||
+          (el && el.getAttribute && el.getAttribute('sim-editor') != null) ||
+          Boolean(el && el.closest && el.closest('.simditor'));
+        if (!isRich) count++;
+      }
+    }
+    return count;
+  }
+
+  function fillAnswerComplete(q, ans) {
+    const blanks = fillBlankCount(q);
+    if (blanks <= 1) return true;
+    if (!Array.isArray(ans)) return false;
+    return ans.filter((x) => String(x == null ? '' : x).trim()).length >= blanks;
   }
 
   function splitChoiceLetters(raw) {
@@ -817,7 +1031,7 @@
     if (nItem.length >= 2) {
       found = options.findIndex((o) => {
         const no = utils.normalizeKeyText(o);
-        return no && (no.includes(nItem) || nItem.includes(no));
+        return no.length >= 2 && (no.includes(nItem) || nItem.includes(no));
       });
       if (found >= 0) return found;
     }
@@ -831,6 +1045,8 @@
     if (raw == null) return [];
     const type = String(q && q.type != null ? q.type : '0');
     const options = optionTextsOf(q);
+
+    if (type === 'matching') return normalizeMatchingInput(q, raw);
 
     let input = raw;
     if (typeof input === 'string') {
@@ -901,6 +1117,9 @@
 
   function displayAnswer(q, answer) {
     const arr = normalizeAnswer(q, answer);
+    if (String(q && q.type) === 'matching') {
+      return arr.map((x, i) => `${i + 1}. ${x}`).join(' / ');
+    }
     return arr.join(' / ');
   }
 
@@ -954,6 +1173,13 @@
     extractAiAnswer,
     normBoolWord,
     matchOptionIndexByItem,
+    matchingRowsOf,
+    matchingOptionsOf,
+    resolveMatchingOption,
+    normalizeMatchingInput,
+    matchingAnswerComplete,
+    fillBlankCount,
+    fillAnswerComplete,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
 
@@ -977,12 +1203,30 @@
     '- 多选题：返回选项字母数组，例如 ["A","C"]',
     '- 判断题：返回 "正确" 或 "错误"',
     '- 填空题：按空格顺序返回字符串数组，例如 ["答案1","答案2"]',
+    '- 匹配题：返回字符串数组，按左侧待匹配项顺序给出对应的右侧答案原文（或答案池字母），数组长度与左侧项数一致，例如 ["access","potential"]',
     '- 简答题：返回一段简洁的参考答案文本',
   ].join('\n');
 
   function buildUserPrompt(q) {
-    const lines = [`题型：${answer.typeName(q.type)}`, `题干：${q.question || q.stem || ''}`];
     const opts = Array.isArray(q.options) ? q.options : [];
+    if (String(q && q.type) === 'matching' && q.matching && Array.isArray(q.matching.rows) && q.matching.rows.length) {
+      const lines = [`题型：${answer.typeName(q.type)}`, `题干：${q.question || q.stem || ''}`, '左侧待匹配项（按顺序）：'];
+      q.matching.rows.forEach((r, i) => lines.push(`${i + 1}. ${(r && r.desc) || ''}`));
+      lines.push('右侧答案池：');
+      const mopts = Array.isArray(q.matching.options) && q.matching.options.length ? q.matching.options : opts;
+      mopts.forEach((o, i) => {
+        const text = typeof o === 'string' ? o : (o && o.text) || '';
+        const letter = (o && o.letter) || String.fromCharCode(65 + i);
+        lines.push(`${letter}. ${text}`);
+      });
+      lines.push('作答要求：按左侧待匹配项顺序一一匹配右侧答案。answer 返回字符串数组，长度等于左侧项数，每项填写对应的右侧答案原文或字母，例如 ["access","potential"]');
+      return lines.join('\n');
+    }
+    const lines = [`题型：${answer.typeName(q.type)}`, `题干：${q.question || q.stem || ''}`];
+    const blanks = typeof answer.fillBlankCount === 'function' ? answer.fillBlankCount(q) : 0;
+    if (blanks > 1) {
+      lines.push(`作答要求：本题共有 ${blanks} 个空，answer 必须返回长度恰好为 ${blanks} 的字符串数组，按空格顺序逐空填写，不能漏项，也不要把多个空合并成一项。`);
+    }
     if (opts.length) {
       lines.push('选项：');
       opts.forEach((o, i) => {
@@ -1214,6 +1458,15 @@
         if (!canonical.length) {
           throw makeError('AI 未返回可用答案', 'AI_EMPTY_ANSWER', { raw: content });
         }
+        if (!answer.matchingAnswerComplete(q, canonical)) {
+          throw makeError('AI 返回的匹配题答案不完整，请重试', 'AI_EMPTY_ANSWER', { raw: content });
+        }
+        if (!answer.fillAnswerComplete(q, canonical)) {
+          const need = answer.fillBlankCount(q);
+          throw makeError(`AI 返回的填空题答案不完整（共 ${need} 空，仅返回 ${canonical.length} 项），请重试`, 'AI_EMPTY_ANSWER', {
+            raw: content,
+          });
+        }
         return { answer: canonical, raw, content };
       },
 
@@ -1381,21 +1634,23 @@
     }
 
     async function solveOne(q, run) {
-      const cached = storage.getCached(q);
-      if (cached) {
-        const ans = answer.normalizeAnswer(q, cached.answer);
-        if (ans.length) return { answer: ans, source: '本地缓存', raw: cached.answer };
-      }
-
       const settings = storage.getSettings();
       if (!settings.apiKey) {
         return { answer: [], source: '', error: '请先登录账号后再使用题库 / AI 答题', code: 'LOGIN_REQUIRED' };
       }
 
+      const cached = storage.getCached(q);
+      if (cached) {
+        const ans = answer.normalizeAnswer(q, cached.answer);
+        if (ans.length && answer.matchingAnswerComplete(q, ans) && answer.fillAnswerComplete(q, ans)) {
+          return { answer: ans, source: '本地缓存', raw: cached.answer };
+        }
+      }
+
       try {
         const raw = await api.searchQuestion(q);
         const ans = answer.normalizeAnswer(q, raw);
-        if (ans.length) {
+        if (ans.length && answer.matchingAnswerComplete(q, ans) && answer.fillAnswerComplete(q, ans)) {
           storage.putCached(q, ans, '题库');
           return { answer: ans, source: '题库', raw };
         }
@@ -1409,11 +1664,11 @@
         // 题库查询失败不阻塞一之题库与 AI 兜底
       }
 
-      if (settings.useYizhi !== false && typeof api.searchYizhi === 'function') {
+      if (String(q.type || '') !== 'matching' && settings.useYizhi !== false && typeof api.searchYizhi === 'function') {
         try {
           const yizhiRaw = await api.searchYizhi(q);
           const yizhiAns = answer.normalizeAnswer(q, yizhiRaw);
-          if (yizhiAns.length) {
+          if (yizhiAns.length && answer.fillAnswerComplete(q, yizhiAns)) {
             storage.putCached(q, yizhiAns, '一之题库');
             return { answer: yizhiAns, source: '一之题库', raw: yizhiRaw };
           }
@@ -1657,6 +1912,10 @@
     return utils.normalizeText(el.innerText || el.textContent || '');
   }
 
+  function waitMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   function isVisible(el) {
     if (!el) return false;
     if (typeof el.getBoundingClientRect !== 'function') return true;
@@ -1699,8 +1958,12 @@
 
   function cleanOptionText(text, letter) {
     let s = utils.normalizeText(text);
+    // 只剥离带分隔符的选项前缀，避免把 "B. by asking a question" 清洗成 "y asking a question"
+    if (letter) {
+      const safeLetter = String(letter).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      s = s.replace(new RegExp(`^${safeLetter}(?:\\s*[\\.、．)）:：]\\s*|\\s+)`, 'i'), '');
+    }
     s = s.replace(/^[A-HＡ-Ｈ]\s*[\.、．)）:：]\s*/i, '');
-    if (letter) s = s.replace(new RegExp(`^${letter}\\s*[\\.、．)）:：]?\\s*`, 'i'), '');
     return s.trim();
   }
 
@@ -1766,7 +2029,14 @@
       const filtered = all.filter((el) => {
         const t = textOf(el);
         if (t.length < 3) return false;
-        if (/option-item|optionItem|choice-item|choiceItem|answer-item|answerItem/i.test(String(el.className || ''))) return false;
+        // 国开 LMS 的纯文字材料/阅读理解说明节点 li.subject.text 没有作答控件，不是题目
+        const cn = String(el.className || '');
+        if (/\bsubject\b/.test(cn) && /\btext\b/.test(cn)) {
+          try {
+            if (!el.querySelector('textarea, input:not([type="hidden"]), select, [contenteditable="true"], .simditor, .matching-answer-box')) return false;
+          } catch {}
+        }
+        if (/option-item|optionItem|choice-item|choiceItem|answer-item|answerItem/i.test(cn)) return false;
         const controls = el.querySelectorAll('input[type="radio"], input[type="checkbox"], input[type="text"], textarea, [contenteditable="true"]');
         const hasControl = controls.length > 0;
         const optionRows = el.querySelectorAll('li, label, .option, .choice, [class*="option"], [class*="choice"]').length;
@@ -1797,6 +2067,147 @@
       return this.collectCandidateNodes();
     }
 
+    extractMatching(node) {
+      if (!node) return null;
+      let container = null;
+      try {
+        if (node.matches && node.matches('.matching-answer-box')) container = node;
+        else if (node.querySelector) container = node.querySelector('.matching-answer-box');
+      } catch {}
+      if (!container && node.querySelector) {
+        try {
+          const poolCandidate = node.querySelector('#cloneable-source, .answer-pool .pool, .answer-pool [drag-cloneable], [drag-cloneable][drag-type="from"]');
+          if (poolCandidate) container = (poolCandidate.closest && poolCandidate.closest('.matching-answer-box')) || node;
+        } catch {}
+      }
+      if (!container || !container.querySelector) return null;
+      let poolEl = null;
+      try {
+        poolEl = container.querySelector('#cloneable-source, .answer-pool .pool, .pool[drag-type="from"], [drag-cloneable][drag-type="from"]');
+      } catch {}
+      if (!poolEl) {
+        try {
+          poolEl = container.querySelector('.answer-pool');
+        } catch {}
+      }
+      if (!poolEl) return null;
+
+      const options = [];
+      const seenIds = new Set();
+      let poolNodes = [];
+      try {
+        poolNodes = Array.from(poolEl.querySelectorAll('.clone-area')).filter((el) => isVisible(el));
+      } catch {}
+      for (const el of poolNodes) {
+        const cw = el.querySelector('.content-wrapper') || el.querySelector('match-subject-info') || el;
+        let text = textOf(cw).trim();
+        if (!text) text = textOf(el).trim();
+        if (!text) continue;
+        const id = String((el.getAttribute && el.getAttribute('data-drag-node-id')) || '').trim();
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        options.push({ text, letter: String.fromCharCode(65 + options.length), id, el });
+        if (options.length >= 30) break;
+      }
+      if (!options.length) return null;
+
+      const rowEls = [];
+      try {
+        container.querySelectorAll('ul > li').forEach((li) => {
+          if (li.querySelector && li.querySelector('.list-panel.option, [drag-type="to"], [drag-cloneable][drag-type="to"]')) rowEls.push(li);
+        });
+      } catch {}
+      if (!rowEls.length) {
+        try {
+          container.querySelectorAll('.list-panel.option, [drag-type="to"]').forEach((el) => {
+            if (el.closest && el.closest('li')) rowEls.push(el.closest('li'));
+            else rowEls.push(el);
+          });
+        } catch {}
+      }
+
+      const rows = [];
+      const seenTargets = new Set();
+      for (const row of rowEls) {
+        let target = null;
+        try {
+          if (row.matches && row.matches('.list-panel.option, [drag-type="to"]')) target = row;
+          else if (row.querySelector) target = row.querySelector('.list-panel.option, [drag-cloneable][drag-type="to"], [drag-type="to"]');
+        } catch {}
+        if (!target || seenTargets.has(target)) continue;
+        seenTargets.add(target);
+        let desc = '';
+        try {
+          let descEl = row.querySelector ? row.querySelector('.list-panel:not(.option):not(.option-fill):not([drag-type="to"])') : null;
+          if (descEl) desc = textOf(descEl).trim();
+          if (!desc && row.cloneNode) {
+            const clone = row.cloneNode(true);
+            clone.querySelectorAll('.list-panel.option, [drag-type="to"], .line').forEach((x) => x.remove());
+            desc = textOf(clone).trim();
+          }
+        } catch {}
+        if (!desc || /^(信息|info|请从右侧拖入答案|please drag in answer from the right)$/i.test(desc)) continue;
+        let currentText = '';
+        let currentId = '';
+        try {
+          const clone = target.querySelector('.clone-area') || (target.matches && target.matches('.clone-area') ? target : null);
+          if (clone) {
+            currentText = textOf(clone.querySelector('.content-wrapper') || clone).trim();
+            currentId = String((clone.getAttribute && clone.getAttribute('data-drag-node-id')) || '').trim();
+          }
+        } catch {}
+        rows.push({ index: rows.length, desc, targetEl: target, currentText, currentId });
+        if (rows.length >= 30) break;
+      }
+      if (!rows.length) return null;
+      return { container, poolEl, rows, options };
+    }
+
+    parseInlineChoiceOptions(text) {
+      const raw = utils.toHalfWidth(String(text || '')).replace(/\s+/g, ' ');
+      if (!raw) return [];
+      const markers = [];
+      const re = /(?:^|[\s：:；;，,、])([A-H])\s*[:：\.、．)）]\s*/g;
+      let m;
+      while ((m = re.exec(raw))) {
+        const letter = m[1].toUpperCase();
+        const markerStart = m.index + m[0].indexOf(m[1]);
+        const contentStart = m.index + m[0].length;
+        markers.push({ letter, markerStart, contentStart });
+        if (markers.length > 30) break;
+      }
+      const seq = [];
+      for (const mk of markers) {
+        if (mk.letter.charCodeAt(0) - 65 === seq.length) seq.push(mk);
+      }
+      if (seq.length < 2) return [];
+      const out = [];
+      for (let i = 0; i < seq.length; i++) {
+        const end = i + 1 < seq.length ? seq[i + 1].markerStart : raw.length;
+        const text = raw.slice(seq[i].contentStart, end).replace(/[\s，,；;、]+$/g, '').trim();
+        if (!text) continue;
+        out.push({ text, letter: seq[i].letter });
+      }
+      return out;
+    }
+
+    choiceOptionsForMapping(q) {
+      const raw = Array.isArray(q && q.options) ? q.options : [];
+      const valid = raw.filter((o) => {
+        const t = typeof o === 'string' ? o : String((o && (o.text || o.label || o.value)) || '');
+        return Boolean(t.trim()) && t.length <= 500;
+      });
+      const textOfOpt = (o) => (typeof o === 'string' ? o : String((o && (o.text || o.label || o.value)) || '')).trim();
+      const suspicious =
+        valid.length < 2 ||
+        valid.every((o) => /^[A-H]$/i.test(textOfOpt(o))) ||
+        valid.some((o) => this.parseInlineChoiceOptions(textOfOpt(o)).length >= 2);
+      if (!suspicious && valid.length >= 2) return valid;
+      const parsed = this.parseInlineChoiceOptions(q && q.question);
+      if (parsed.length >= 2) return parsed;
+      return valid;
+    }
+
     extractOptions(node) {
       const set = new Set();
       const selectors = [...this.optionSelectors, 'label', 'li'];
@@ -1812,8 +2223,13 @@
         if (/button|submit|next|prev|上一题|下一题|提交|保存/.test(t)) return false;
         const hasInput = Boolean(el.querySelector('input[type="radio"], input[type="checkbox"]'));
         const cls = String(el.className || '').toLowerCase();
+        if (el.tagName === 'SELECT' || (el.querySelector && el.querySelector('select'))) return false;
+        if (/(?:^|\s)(?:select|dropdown|combobox|el-select|ant-select|ivu-select)(?:\s|$)/i.test(cls)) return false;
+        if (/^请选择/.test(t) && t.length <= 12) return false;
+        // 外层容器如果包含整组选项，不能当作单个选项（否则多个空都会被映射成 A）
+        if (this.parseInlineChoiceOptions(t).length >= 2) return false;
         const classLike = /option|choice|answer-item|answeritem/.test(cls);
-        const letterLike = /^[A-HＡ-Ｈ]\s*[\.、．)）]/.test(t);
+        const letterLike = /^[A-HＡ-Ｈ]\s*[\.、．)）:：]/.test(t);
         return hasInput || classLike || letterLike;
       });
 
@@ -1836,8 +2252,9 @@
         let rawText = textOf(el);
         if (!rawText && el.closest) rawText = textOf(el.closest('label'));
         if (!rawText) continue;
+        if (this.parseInlineChoiceOptions(rawText).length >= 2) continue;
         let letter = '';
-        const lm = rawText.match(/^([A-HＡ-Ｈ])\s*[\.、．)）]/);
+        const lm = rawText.match(/^([A-HＡ-Ｈ])\s*[\.、．)）:：]/);
         if (lm) letter = utils.toHalfWidth(lm[1]).toUpperCase();
         const text = cleanOptionText(rawText, letter);
         if (!text) continue;
@@ -1927,29 +2344,91 @@
       return text.slice(0, 2000);
     }
 
+    studyContextFor(node) {
+      // 国开阅读理解/材料题：前面的 li.subject.text 是整组说明或阅读材料，需带入后续小题题干
+      let prev = node && node.previousElementSibling;
+      let guard = 0;
+      while (prev && guard++ < 30) {
+        const cn = String(prev.className || '');
+        if (/\bsubject\b/.test(cn) && /\btext\b/.test(cn)) {
+          let desc = '';
+          try {
+            const el = prev.querySelector('.subject-description, .summary-title') || prev;
+            desc = textOf(el).trim();
+          } catch {}
+          if (desc) return desc.slice(0, 800);
+        }
+        prev = prev.previousElementSibling;
+      }
+      return '';
+    }
+
     extractInputs(node) {
       const result = [];
       const seen = new Set();
-      const push = (el, kind) => {
+      const push = (el, kind, frame) => {
         if (!el || seen.has(el)) return;
         if (el.disabled) return;
         const type = String(el.getAttribute && el.getAttribute('type') || '').toLowerCase();
         if (type === 'hidden' || type === 'radio' || type === 'checkbox' || type === 'file' || type === 'submit' || type === 'button') return;
         const placeholder = `${el.getAttribute && el.getAttribute('placeholder') || ''} ${el.className || ''}`;
         if (/search|搜索/.test(placeholder)) return;
+        // Simditor / 富文本工具栏里的原生 select、input（字号、格式等）不是答题控件，不能当成交互题下拉框
+        const isCarrier = el.tagName === 'TEXTAREA' && (/short-answer-take|sim-editor/i.test(String(el.className || '')) || (el.getAttribute && el.getAttribute('sim-editor') != null));
+        if (!isCarrier && kind !== 'editable' && kind !== 'custom-select' && el.closest && el.closest('.simditor, .simditor-toolbar, .ql-toolbar, .tox-tinymce-aux, .edui-toolbar')) return;
         seen.add(el);
-        result.push({ el, kind });
+        result.push(frame ? { el, kind, frame } : { el, kind });
       };
       node.querySelectorAll('textarea').forEach((el) => push(el, 'textarea'));
+      // 国开 LMS 等平台的下拉框是 Vue 自定义组件 .custom-select（input.select-input + .select-item），
+      // 不是原生 <select>，必须把宿主组件本身作为下拉控件，不能当普通文本框直接写 value
+      node.querySelectorAll('.custom-select').forEach((host) => {
+        if (!host.querySelector('input.select-input, input')) return;
+        push(host, 'custom-select');
+      });
+      node.querySelectorAll('select').forEach((el) => push(el, 'select'));
       node.querySelectorAll('input').forEach((el) => {
+        if (el.closest && el.closest('.custom-select')) return;
         const type = String(el.getAttribute('type') || 'text').toLowerCase();
+        if (el.readOnly) return;
         if (type === 'text' || type === 'number' || !el.getAttribute('type')) push(el, 'text');
       });
       node.querySelectorAll('[contenteditable="true"], [contenteditable=""]').forEach((el) => push(el, 'editable'));
-      return result.slice(0, 20);
+      // 富文本编辑器（UEditor / 学习通主观题等）经常把可编辑区域放在同源 iframe 中，隐藏 textarea 只是提交载体
+      node.querySelectorAll('iframe').forEach((frame) => {
+        try {
+          const doc = frame.contentDocument;
+          if (!doc) return;
+          const body = doc.body;
+          if (!body) return;
+          const editable = doc.querySelector('[contenteditable="true"], [contenteditable=""]');
+          if (editable) push(editable, 'editable', frame);
+          else if (body.isContentEditable || doc.designMode === 'on') push(body, 'editable', frame);
+        } catch {}
+      });
+      return result.slice(0, 30);
     }
 
     parseQuestion(node, index) {
+      const matching = this.extractMatching(node);
+      if (matching) {
+        const stem = this.extractStem(node, []);
+        const pageType = this.detectPageType();
+        return {
+          id: `dtq-${index + 1}`,
+          index,
+          pageType: pageType.code,
+          pageTypeLabel: pageType.label,
+          platform: this.name,
+          element: node,
+          question: stem,
+          options: matching.options,
+          inputs: [],
+          type: 'matching',
+          typeName: answer.typeName('matching'),
+          matching,
+        };
+      }
       const options = this.extractOptions(node);
       const inputs = this.extractInputs(node);
       const inputKinds = [];
@@ -1957,12 +2436,28 @@
       node.querySelectorAll('input[type="checkbox"]').forEach(() => inputKinds.push('checkbox'));
       for (const it of inputs) {
         if (it.kind === 'textarea') inputKinds.push('textarea');
+        else if (it.kind === 'select' || it.kind === 'custom-select') inputKinds.push('select');
         else if (it.kind === 'editable' || it.kind === 'text') inputKinds.push('text');
       }
-      const stem = this.extractStem(node, options);
+      let stem = this.extractStem(node, options);
+      const contextText = this.studyContextFor(node);
+      if (contextText && !stem.includes(contextText)) stem = `${contextText} ${stem}`.slice(0, 2000);
       const classHint = `${node.className || ''} ${node.getAttribute ? node.getAttribute('data-type') || '' : ''}`;
       const hintText = `${classHint} ${stem.slice(0, 120)}`;
-      const type = answer.inferType({ hint: hintText, inputKinds, options });
+      let type = answer.inferType({ hint: hintText, inputKinds, options });
+      // 下拉选择式完形填空 / 完成句子：虽然题干可能给出 A-E 选项，但作答控件是多个 select
+      const selectCount = inputs.filter((it) => it.kind === 'select' || it.kind === 'custom-select').length;
+      const hasChoiceInput = inputKinds.some((k) => k === 'radio' || k === 'checkbox');
+      if (selectCount > 1 || (selectCount === 1 && !hasChoiceInput)) type = '2';
+      // 国开 LMS 简答题容器 li.subject.short_answer + Simditor 富文本编辑器
+      let isShortAnswerRich = false;
+      try {
+        isShortAnswerRich = Boolean(
+          node.querySelector('textarea.short-answer-take, .simditor .simditor-body, textarea[sim-editor]') ||
+            /\bshort[_-]?answer\b/i.test(String(node.className || ''))
+        );
+      } catch {}
+      if (isShortAnswerRich) type = '4';
       const pageType = this.detectPageType();
       return {
         id: `dtq-${index + 1}`,
@@ -2004,7 +2499,9 @@
         const proto =
           el.tagName === 'TEXTAREA'
             ? view && view.HTMLTextAreaElement && view.HTMLTextAreaElement.prototype
-            : view && view.HTMLInputElement && view.HTMLInputElement.prototype;
+            : el.tagName === 'SELECT'
+              ? view && view.HTMLSelectElement && view.HTMLSelectElement.prototype
+              : view && view.HTMLInputElement && view.HTMLInputElement.prototype;
         const desc = proto && Object.getOwnPropertyDescriptor(proto, 'value');
         if (desc && desc.set) desc.set.call(el, value);
         else el.value = value;
@@ -2020,10 +2517,864 @@
       } catch {}
     }
 
-    applyAnswer(q, rawAnswer) {
+    isSelectPlaceholderText(t) {
+      const text = String(t || '').trim();
+      return !text || /^(请选择|请选择答案|请选择选项|选择|请选|--+|—+|-+|please\s*select|select)$/i.test(text);
+    }
+
+    isCustomSelect(el) {
+      return Boolean(el && el.classList && el.classList.contains('custom-select'));
+    }
+
+    customSelectInput(host) {
+      return host ? host.querySelector('input.select-input, input') : null;
+    }
+
+    customSelectItems(host) {
+      if (!host) return [];
+      const list = [];
+      const seen = new Set();
+      const add = (n) => {
+        if (!n || seen.has(n)) return;
+        const label = textOf(n).trim();
+        if (!label || /^(无匹配数据|暂无数据|无数据)$/.test(label)) return;
+        seen.add(n);
+        list.push({ el: n, label });
+      };
+      host.querySelectorAll('.select-dropdown .select-item, .select-item').forEach(add);
+      // 兼容把下拉面板 teleport 到 body 的自定义组件
+      const input = this.customSelectInput(host);
+      const panelId = input && (input.getAttribute('aria-controls') || input.getAttribute('aria-owns'));
+      if (panelId) {
+        try {
+          const panel = host.ownerDocument && host.ownerDocument.getElementById(panelId);
+          if (panel) panel.querySelectorAll('.select-item, [role="option"]').forEach(add);
+        } catch {}
+      }
+      return list;
+    }
+
+    customSelectSelectedLabel(host) {
+      if (!host) return '';
+      const input = this.customSelectInput(host);
+      let val = input ? String(input.value == null ? '' : input.value).trim() : '';
+      if (this.isSelectPlaceholderText(val)) {
+        const sel = host.querySelector('.select-item.selected, .select-item.active, .select-item.is-selected, .select-value, .selected-item');
+        val = sel ? textOf(sel).trim() : '';
+      }
+      return this.isSelectPlaceholderText(val) ? '' : val;
+    }
+
+    uiMultiselectInfo(el) {
+      if (!el || String(el.tagName || '').toUpperCase() !== 'SELECT') return null;
+      const doc = el.ownerDocument || global.document;
+      if (!doc) return null;
+      const id = String(el.id || '').trim();
+      let button = null;
+      try {
+        if (id) button = doc.getElementById(`${id}_ms`);
+      } catch {}
+      if (!button) {
+        const next = el.nextElementSibling;
+        if (next && next.classList && next.classList.contains('ui-multiselect')) button = next;
+      }
+      let inputs = [];
+      if (id) {
+        try {
+          inputs = Array.from(doc.getElementsByName(`multiselect_${id}`));
+        } catch {}
+      }
+      if (!button && !inputs.length) return null;
+      return { button, inputs, id };
+    }
+
+    hasUiMultiselect(el) {
+      return Boolean(this.uiMultiselectInfo(el));
+    }
+
+    uiMultiselectVisibleLabel(info) {
+      const button = info && info.button;
+      if (!button) return '';
+      let span = null;
+      try {
+        // 只找 button 的直接子 span，避免误选 .ui-multiselect-open 里面的图标 span
+        const children = Array.from(button.children || []);
+        span = children.find((s) => s && s.tagName === 'SPAN' && !/ui-multiselect-open/.test(String(s.className || ''))) || null;
+      } catch {}
+      if (!span) {
+        try {
+          const spans = Array.from(button.querySelectorAll(':scope > span'));
+          span = spans.reverse().find((s) => !/ui-multiselect-open/.test(String(s.className || ''))) || null;
+        } catch {}
+      }
+      return textOf(span || button).trim();
+    }
+
+    uiMultiselectUiAnswered(el) {
+      const info = this.uiMultiselectInfo(el);
+      if (!info) return true;
+      if (info.button) {
+        const label = this.uiMultiselectVisibleLabel(info);
+        if (this.isSelectPlaceholderText(label)) return false;
+      }
+      if (info.inputs.length) {
+        const val = String(el.value == null ? '' : el.value);
+        const checked = info.inputs.filter((i) => i.checked);
+        if (!checked.length) return false;
+        if (val && !checked.some((i) => String(i.value) === val)) return false;
+      }
+      return true;
+    }
+
+    richHtmlIsEmpty(raw) {
+      const html = String(raw == null ? '' : raw);
+      if (/<img\b/i.test(html)) return false;
+      const plain = html
+        .replace(/<br\s*\/?>/gi, '')
+        .replace(/<[^>]*>/g, '')
+        .replace(/&nbsp;|&#160;|&#xa0;/gi, '')
+        .replace(/&lt;|&gt;|&amp;/gi, (m) => ({ '&lt;': '<', '&gt;': '>', '&amp;': '&' }[m] || ''))
+        .replace(/<[^>]*>/g, '')
+        .replace(/[\s\u00a0\u200b-\u200d\ufeff]+/g, '');
+      return !plain;
+    }
+
+    simditorFor(el) {
+      if (!el) return null;
+      try {
+        const inside = el.closest && el.closest('.simditor');
+        if (inside) return inside;
+        // Simditor 实际渲染时常把 .simditor 插到隐藏 textarea 后面（同级兄弟，而非包裹）
+        const check = (sib) => Boolean(sib && sib.nodeType === 1 && ((sib.matches && sib.matches('.simditor')) || (sib.querySelector && sib.querySelector('.simditor-body'))));
+        let sib = el.nextElementSibling;
+        for (let i = 0; sib && i < 3; i++, sib = sib.nextElementSibling) {
+          if (check(sib)) return sib.matches && sib.matches('.simditor') ? sib : sib.querySelector('.simditor');
+        }
+        sib = el.previousElementSibling;
+        for (let i = 0; sib && i < 3; i++, sib = sib.previousElementSibling) {
+          if (check(sib)) return sib.matches && sib.matches('.simditor') ? sib : sib.querySelector('.simditor');
+        }
+        const scope = el.closest && el.closest('li.subject, .subject, .answer-area-container, .answer-content');
+        if (scope) {
+          const wraps = scope.querySelectorAll('.simditor');
+          if (wraps.length === 1) return wraps[0];
+        }
+      } catch {}
+      return null;
+    }
+
+    simditorBodyFor(el) {
+      if (!el) return null;
+      try {
+        const wrap = (el.closest && el.closest('.simditor')) || this.simditorFor(el);
+        if (!wrap) return null;
+        return wrap.querySelector('.simditor-body, [contenteditable="true"]');
+      } catch {
+        return null;
+      }
+    }
+
+    textareaForSimditor(wrap) {
+      if (!wrap) return null;
+      try {
+        let ta = wrap.querySelector('textarea');
+        if (ta) return ta;
+        let sib = wrap.previousElementSibling;
+        for (let i = 0; sib && i < 3; i++, sib = sib.previousElementSibling) {
+          if (sib.tagName === 'TEXTAREA') return sib;
+        }
+        sib = wrap.nextElementSibling;
+        for (let i = 0; sib && i < 3; i++, sib = sib.nextElementSibling) {
+          if (sib.tagName === 'TEXTAREA') return sib;
+        }
+        const scope = wrap.closest && wrap.closest('li.subject, .subject, .answer-area-container, .answer-content');
+        if (scope) {
+          const list = Array.from(scope.querySelectorAll('textarea')).filter((t) => !t.closest('.simditor'));
+          if (list.length === 1) return list[0];
+        }
+      } catch {}
+      return null;
+    }
+
+    controlIsAnswered(ctrl) {
+      if (!ctrl || !ctrl.el) return false;
+      const el = ctrl.el;
+      if (ctrl.kind === 'editable') {
+        const body = this.simditorBodyFor(el) || el;
+        return !this.richHtmlIsEmpty(body.innerHTML != null ? body.innerHTML : body.textContent || '');
+      }
+      if (ctrl.kind === 'select' || ctrl.kind === 'custom-select') return this.selectValueIsAnswered(el);
+      if (ctrl.kind === 'textarea') {
+        const body = this.simditorBodyFor(el);
+        if (body) return !this.richHtmlIsEmpty(body.innerHTML != null ? body.innerHTML : body.textContent || '');
+        if (/short-answer-take|sim-editor/i.test(String(el.className || '') + ' ' + String(el.getAttribute && el.getAttribute('sim-editor') != null ? 'sim-editor' : ''))) {
+          return !this.richHtmlIsEmpty(el.value || el.innerHTML || '');
+        }
+        return String(el.value || '').trim().length > 0;
+      }
+      if (ctrl.kind === 'text' && el.readOnly) return false;
+      return String(el.value || '').trim().length > 0;
+    }
+
+    selectValueIsAnswered(el) {
+      if (!el) return false;
+      if (this.isCustomSelect(el)) {
+        return Boolean(this.customSelectSelectedLabel(el));
+      }
+      if (String(el.tagName || '').toUpperCase() !== 'SELECT') return false;
+      const opts = Array.from(el.options || []);
+      const idx = Number(el.selectedIndex);
+      if (!(idx >= 0 && idx < opts.length)) return false;
+      const opt = opts[idx];
+      const txt = textOf(opt).trim();
+      const val = String(el.value == null ? '' : el.value).trim();
+      if (this.isSelectPlaceholderText(txt)) return false;
+      if (!txt && !val) return false;
+      // 被 ui-multiselect 插件增强的原生 select 会被隐藏，页面可见的是紧随其后的 button；
+      // 只改了原生 select 但插件按钮/单选没有同步时，不算已作答
+      if (this.hasUiMultiselect(el) && !this.uiMultiselectUiAnswered(el)) return false;
+      return true;
+    }
+
+    selectRealOptions(el) {
+      if (this.isCustomSelect(el)) {
+        return this.customSelectItems(el)
+          .filter((it) => !this.isSelectPlaceholderText(it.label))
+          .map((it) => ({
+            value: it.label,
+            textContent: it.label,
+            innerText: it.label,
+            el: it.el,
+          }));
+      }
+      return Array.from((el && el.options) || []).filter((o) => !this.isSelectPlaceholderText(textOf(o).trim()));
+    }
+
+    selectControlMatchesOption(el, opt) {
+      if (!el || !opt) return false;
+      const norm = (s) => utils.normalizeKeyText(String(s || '')).toLowerCase();
+      const target = norm(textOf(opt) || opt.value || '');
+      if (!target) return false;
+      const sameText = (a, b) => {
+        if (!a || !b) return false;
+        if (a === b) return true;
+        // 选项可能带 "A." / "A、" 前缀或只有字母
+        const strip = (s) => s.replace(/^[a-z]\s*[\.、．:：)）]\s*/i, '').trim();
+        const sa = strip(a);
+        const sb = strip(b);
+        return sa === sb || (sa.length >= 3 && sb.length >= 3 && (sa.includes(sb) || sb.includes(sa)));
+      };
+      if (this.isCustomSelect(el)) {
+        const cur = norm(this.customSelectSelectedLabel(el));
+        return sameText(cur, target);
+      }
+      const idx = Number(el.selectedIndex);
+      const curOpt = idx >= 0 && el.options ? el.options[idx] : null;
+      const curTxt = norm(curOpt ? textOf(curOpt) : '');
+      const curVal = norm(el.value);
+      const okNative =
+        Boolean(opt.el && curOpt === opt.el) ||
+        sameText(curTxt, target) ||
+        sameText(curVal, norm(opt.value)) ||
+        Boolean(curVal && curVal === norm(opt.value));
+      if (!okNative) return false;
+      if (!this.hasUiMultiselect(el)) return true;
+      const info = this.uiMultiselectInfo(el);
+      if (info.button) {
+        const label = this.uiMultiselectVisibleLabel(info);
+        if (this.isSelectPlaceholderText(label)) return false;
+        const labelNorm = norm(label);
+        const targetLabel = norm((curOpt && textOf(curOpt)) || textOf(opt) || opt.value || '');
+        if (targetLabel && !sameText(labelNorm, targetLabel)) return false;
+      }
+      if (info.inputs.length) {
+        const checked = info.inputs.filter((i) => i.checked);
+        if (!checked.length) return false;
+        if (!checked.some((i) => String(i.value) === String(opt.value))) return false;
+      }
+      return true;
+    }
+
+    async clickCustomSelectOption(host, opt) {
+      const itemEl = opt && opt.el;
+      const input = this.customSelectInput(host);
+      if (!itemEl || !input) return false;
+      const win = host.ownerDocument && host.ownerDocument.defaultView;
+      try {
+        if (win && win.focus) win.focus();
+        input.focus();
+      } catch {}
+      try {
+        if (win && win.FocusEvent) input.dispatchEvent(new win.FocusEvent('focus'));
+        else input.dispatchEvent(new FocusEvent('focus'));
+      } catch {}
+      await waitMs(50);
+      try {
+        if (typeof itemEl.click === 'function') itemEl.click();
+        else {
+          const Ev = (win && win.MouseEvent) || MouseEvent;
+          itemEl.dispatchEvent(new Ev('click', { bubbles: true, cancelable: true, view: win || window }));
+        }
+      } catch {}
+      await waitMs(60);
+      const ok = this.selectControlMatchesOption(host, opt);
+      if (!ok) {
+        // 没选中时把展开的下拉关掉，避免遮挡后续题目
+        try {
+          input.blur();
+          if (host.ownerDocument && host.ownerDocument.body) host.ownerDocument.body.click();
+        } catch {}
+      }
+      return ok;
+    }
+
+    async clickUiMultiselectOption(el, opt) {
+      const info = this.uiMultiselectInfo(el);
+      if (!info || !info.inputs.length) return false;
+      const val = String(opt && opt.value != null ? opt.value : '');
+      const optNorm = utils.normalizeKeyText(textOf(opt) || '').toLowerCase();
+      let cands = info.inputs.filter((i) => i && String(i.value) === val);
+      if (cands.length > 1 && optNorm) {
+        const exact = cands.filter((i) => {
+          const host = (i.closest && i.closest('label')) || i.nextElementSibling || i;
+          return utils.normalizeKeyText(textOf(host) || '').toLowerCase() === optNorm;
+        });
+        if (exact.length) cands = exact;
+      }
+      if (!cands.length && optNorm) {
+        cands = info.inputs.filter((i) => {
+          const host = (i.closest && i.closest('label')) || i.nextElementSibling || i;
+          return utils.normalizeKeyText(textOf(host) || '').toLowerCase() === optNorm;
+        });
+      }
+      const radio = cands[cands.length - 1];
+      if (!radio) return false;
+      const win = el.ownerDocument && el.ownerDocument.defaultView;
+      try {
+        if (typeof radio.click === 'function') radio.click();
+        else {
+          const Ev = (win && win.MouseEvent) || MouseEvent;
+          radio.dispatchEvent(new Ev('click', { bubbles: true, cancelable: true, view: win || window }));
+        }
+      } catch {}
+      await waitMs(90);
+      return this.selectControlMatchesOption(el, opt);
+    }
+
+    matchSelectOption(el, raw) {
+      const opts = this.selectRealOptions(el);
+      if (!opts.length) return null;
+      let item = String(raw == null ? '' : raw).trim();
+      if (!item) return null;
+      item = item.replace(/^[\(（\[]?\d{1,2}[\)）\]]?\s*[\.、．:：)）]\s*/, '').trim() || item;
+      const norm = (s) => utils.normalizeKeyText(String(s || '')).toLowerCase();
+      const itemNorm = norm(item);
+      if (!itemNorm) return null;
+      let found = opts.find((o) => String(o.value || '').trim().toLowerCase() === item.toLowerCase());
+      if (found) return found;
+      found = opts.find((o) => norm(textOf(o)) === itemNorm);
+      if (found) return found;
+      const lm = item.match(/^([A-Za-z])(?:\s*[\.、．)）:：]\s*|\s+|$)/);
+      if (lm) {
+        const L = lm[1].toUpperCase();
+        found = opts.find((o) => {
+          const t = textOf(o).trim();
+          return new RegExp(`^${L}(?:\\s*[\\.、．)）:：]|\\s|$)`, 'i').test(t) || t.toUpperCase() === L;
+        });
+        if (found) return found;
+        if (opts.every((o) => /^[A-Za-z]$/.test(textOf(o).trim()))) {
+          const idx = L.charCodeAt(0) - 65;
+          if (idx >= 0 && idx < opts.length) return opts[idx];
+        }
+      }
+      if (itemNorm.length >= 2) {
+        found = opts.find((o) => {
+          const t = norm(textOf(o));
+          // 单字母选项（A/B/C/D）不能做包含匹配，否则 "完全不存在A" 会误命中 A
+          return t.length >= 2 && (t.includes(itemNorm) || itemNorm.includes(t));
+        });
+        if (found) return found;
+      }
+      return null;
+    }
+
+    splitBlankSelectItems(canonical, selects) {
+      const total = selects.length;
+      const list = (canonical || []).map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
+      if (list.length >= total) return list;
+      const combined = list.join('\n');
+      if (!combined.trim()) return list;
+      const numbered = [];
+      const chunks = combined.split(/(?=\d{1,2}\s*[\.、．:：)）])/);
+      for (const chunk of chunks) {
+        const mm = chunk.trim().match(/^(\d{1,2})\s*[\.、．:：)）]\s*([\s\S]+)$/);
+        if (!mm) continue;
+        const idx = parseInt(mm[1], 10) - 1;
+        const val = mm[2].trim().replace(/^[\s,，;；|]+|[\s,，;；|]+$/g, '');
+        if (idx >= 0 && idx < total && val && numbered[idx] == null) numbered[idx] = val;
+      }
+      if (numbered.filter(Boolean).length >= total) return numbered;
+      const tokens = combined.split(/[\s,，;；、|/]+/).map((s) => s.trim()).filter(Boolean);
+      if (tokens.length >= total) {
+        const likely = tokens.filter((t) => selects.some((s) => this.matchSelectOption(s.el, t))).length;
+        if (likely >= total) return tokens;
+      }
+      return list;
+    }
+
+    async fillSelectControls(selects, canonical, mappingOptions) {
+      const items = this.splitBlankSelectItems(canonical, selects);
+      let filled = 0;
+      for (let i = 0; i < selects.length; i++) {
+        const item = items[i] != null ? items[i] : '';
+        const ctrl = selects[i];
+        const el = ctrl && ctrl.el;
+        if (!el) continue;
+        let opt = this.matchSelectOption(el, item);
+        const lm = String(item).trim().match(/^([A-Za-z])(?:$|[\s\.、．)）:：])/);
+        const letterIdx = lm ? lm[1].toUpperCase().charCodeAt(0) - 65 : -1;
+        if (!opt && letterIdx >= 0 && Array.isArray(mappingOptions) && mappingOptions[letterIdx]) {
+          // 下拉自身只显示字母 A-E，但题干给出了完整选项文本时，用文本匹配
+          opt = this.matchSelectOption(el, mappingOptions[letterIdx].text);
+        }
+        if (!opt && letterIdx >= 0) {
+          const opts = this.selectRealOptions(el);
+          if (letterIdx >= 0 && letterIdx < opts.length) opt = opts[letterIdx];
+        }
+        if (!opt) continue;
+        if (this.selectControlMatchesOption(el, opt)) {
+          filled++;
+          continue;
+        }
+        if (this.isCustomSelect(el)) {
+          await this.clickCustomSelectOption(el, opt);
+        } else if (this.hasUiMultiselect(el)) {
+          await this.clickUiMultiselectOption(el, opt);
+        } else {
+          this.setNativeValue(el, opt.value);
+          await waitMs(25);
+        }
+        if (this.selectControlMatchesOption(el, opt)) filled++;
+      }
+      return filled;
+    }
+
+    toEditorHtml(text) {
+      return String(text || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\r\n/g, '\n')
+        .replace(/\n/g, '<br>');
+    }
+
+    writeEditable(el, text) {
+      if (!el) return false;
+      const doc = el.ownerDocument;
+      const win = doc && doc.defaultView;
+      const html = this.toEditorHtml(text);
+      try {
+        if (win && win.focus) win.focus();
+        if (el.focus) el.focus();
+      } catch {}
+      let ok = false;
+      try {
+        if (el.tagName === 'BODY' || el.isContentEditable || el.getAttribute('contenteditable') !== null) {
+          el.innerHTML = html;
+          ok = true;
+        } else {
+          el.textContent = text;
+          ok = true;
+        }
+      } catch {
+        try {
+          el.textContent = text;
+          ok = true;
+        } catch {}
+      }
+      try {
+        if (el.innerHTML !== html && !/^<br\s*\/?>$/i.test(el.innerHTML || '')) {
+          // 某些编辑器会过滤 innerHTML 或延迟渲染，改用文本节点写入
+          if (!String(el.textContent || '').trim()) {
+            el.textContent = text;
+            ok = true;
+          }
+        }
+      } catch {}
+      this.dispatchInput(el);
+      try {
+        const view = doc && doc.defaultView;
+        const Ev = (view && view.Event) || Event;
+        if (doc) doc.dispatchEvent(new Ev('input', { bubbles: true, composed: true }));
+      } catch {}
+      return ok;
+    }
+
+    syncRichEditors(node, text) {
+      if (!node) return false;
+      const html = this.toEditorHtml(text);
+      const win = (node.ownerDocument && node.ownerDocument.defaultView) || global;
+      if (!win) return false;
+      const inScope = (ed) => {
+        if (!ed) return false;
+        const cands = [ed.container, ed.textarea, ed.iframe, ed.iframeElement, ed.contentAreaContainer, ed.element];
+        for (const c of cands) {
+          const dom = c && (c[0] || c);
+          if (!dom || dom.nodeType !== 1) continue;
+          if (dom === node || node.contains(dom) || dom.contains(node)) return true;
+        }
+        return false;
+      };
+      let hit = false;
+      const run = (ed, kind) => {
+        if (!ed || !inScope(ed)) return;
+        try {
+          if (kind === 'ue' || kind === 'um') {
+            if (typeof ed.setContent === 'function') ed.setContent(html);
+            if (typeof ed.sync === 'function') ed.sync();
+            hit = true;
+          } else if (kind === 'tinymce') {
+            if (typeof ed.setContent === 'function') ed.setContent(html);
+            if (typeof ed.save === 'function') ed.save();
+            else if (typeof ed.fire === 'function') ed.fire('change');
+            hit = true;
+          } else if (kind === 'ckeditor') {
+            if (typeof ed.setData === 'function') ed.setData(html);
+            if (typeof ed.updateElement === 'function') ed.updateElement();
+            hit = true;
+          }
+        } catch {}
+      };
+      try {
+        for (const lib of [['UE', 'ue'], ['UM', 'um']]) {
+          const api = win[lib[0]];
+          const inst = api && api.instants;
+          if (inst && typeof inst === 'object') {
+            Object.keys(inst).forEach((k) => run(inst[k], lib[1]));
+          }
+        }
+      } catch {}
+      try {
+        const tinymce = win.tinymce;
+        const eds = tinymce && (tinymce.editors || (tinymce.get && tinymce.get() ? [tinymce.get()] : []));
+        if (Array.isArray(eds)) eds.forEach((ed) => run(ed, 'tinymce'));
+      } catch {}
+      try {
+        const ck = win.CKEDITOR && win.CKEDITOR.instances;
+        if (ck && typeof ck === 'object') Object.keys(ck).forEach((k) => run(ck[k], 'ckeditor'));
+      } catch {}
+      // 国开 LMS 简答题使用 Simditor（.simditor > .simditor-body[contenteditable] + 隐藏 textarea）
+      try {
+        const wrappers = [];
+        if (node.matches && node.matches('.simditor')) wrappers.push(node);
+        node.querySelectorAll('.simditor').forEach((w) => {
+          if (!wrappers.includes(w)) wrappers.push(w);
+        });
+        wrappers.forEach((wrap) => {
+          const body = wrap.querySelector('.simditor-body, [contenteditable="true"]');
+          const ta = wrap.querySelector('textarea') || this.textareaForSimditor(wrap);
+          const inThis = !body || !ta || node.contains(wrap) || wrap.contains(node) || node.contains(body);
+          if (!inThis) return;
+          let usedApi = false;
+          try {
+            const $ = win.jQuery || win.$;
+            if ($ && typeof $ === 'function') {
+              let inst = null;
+              try {
+                inst = ta ? $(ta).data('simditor') : null;
+              } catch {}
+              if (!inst) {
+                try {
+                  inst = $(wrap).data('simditor');
+                } catch {}
+              }
+              if (inst && typeof inst.setValue === 'function') {
+                inst.setValue(html);
+                usedApi = true;
+              }
+            }
+          } catch {}
+          if (!usedApi && body) {
+            try {
+              body.innerHTML = html;
+            } catch {}
+          }
+          if (body) {
+            try {
+              const Ev = (win.Event) || Event;
+              body.dispatchEvent(new Ev('input', { bubbles: true, composed: true }));
+              try {
+                const KE = win.KeyboardEvent || KeyboardEvent;
+                body.dispatchEvent(new KE('keyup', { bubbles: true, key: ' ', code: 'Space' }));
+              } catch {}
+              body.dispatchEvent(new Ev('change', { bubbles: true }));
+            } catch {}
+          }
+          if (ta) {
+            try {
+              this.setNativeValue(ta, html);
+            } catch {}
+          }
+          hit = true;
+        });
+      } catch {}
+      return hit;
+    }
+
+    matchingRowTarget(q, row) {
+      if (row && row.targetEl && row.targetEl.isConnected) return row.targetEl;
+      const container = q && q.matching && q.matching.container;
+      if (container && container.querySelector) {
+        try {
+          const list = Array.from(container.querySelectorAll('.list-panel.option, [drag-type="to"]')).filter((el) => !(el.closest && el.closest('.answer-pool')));
+          const idx = row && typeof row.index === 'number' ? row.index : -1;
+          if (idx >= 0 && list[idx]) {
+            if (row) row.targetEl = list[idx];
+            return list[idx];
+          }
+        } catch {}
+      }
+      return (row && row.targetEl) || null;
+    }
+
+    matchingRowSelection(target) {
+      if (!target) return null;
+      let clone = null;
+      try {
+        clone = target.querySelector && target.querySelector('.clone-area');
+        if (!clone && target.matches && target.matches('.clone-area')) clone = target;
+      } catch {}
+      if (!clone) return null;
+      let text = '';
+      try {
+        const cw = clone.querySelector('.content-wrapper') || clone.querySelector('match-subject-info') || clone;
+        text = textOf(cw).trim() || textOf(clone).trim();
+      } catch {}
+      const id = String((clone.getAttribute && clone.getAttribute('data-drag-node-id')) || '').trim();
+      if (!text && !id) return null;
+      if (!text && id === '0') return null;
+      return { el: clone, text, id };
+    }
+
+    matchingRowAnswered(row, q) {
+      const target = this.matchingRowTarget(q, row);
+      const sel = this.matchingRowSelection(target);
+      if (!sel) return false;
+      if (sel.id && sel.id !== '0' && !sel.text) return true;
+      if (!sel.text) return false;
+      return !/^(?:拖入|请拖入|拖放|拖拽|drag|drop|请选择)$/i.test(sel.text.trim());
+    }
+
+    matchingPoolOptionEl(m, opt, q) {
+      const optId = String(opt && opt.id != null ? opt.id : '').trim();
+      const wantText = utils.normalizeKeyText((opt && opt.text) || '');
+      const pools = [];
+      const addPool = (el) => {
+        if (el && el.querySelector && !pools.includes(el)) pools.push(el);
+      };
+      addPool(m && m.poolEl);
+      addPool(q && q.matching && q.matching.poolEl);
+      if (q && q.element && q.element.querySelector) {
+        try {
+          addPool(q.element.querySelector('#cloneable-source, .answer-pool .pool, .pool[drag-type="from"], [drag-cloneable][drag-type="from"]'));
+        } catch {}
+      }
+      for (const pool of pools) {
+        let nodes = [];
+        try {
+          nodes = Array.from(pool.querySelectorAll('.clone-area'));
+        } catch {}
+        let hit = null;
+        if (optId) {
+          hit = nodes.find((el) => String((el.getAttribute && el.getAttribute('data-drag-node-id')) || '').trim() === optId);
+        }
+        if (!hit && wantText) {
+          hit = nodes.find((el) => {
+            const cw = el.querySelector('.content-wrapper') || el;
+            return utils.normalizeKeyText(textOf(cw).trim()) === wantText;
+          });
+        }
+        if (hit) return hit;
+      }
+      if (opt && opt.el && opt.el.isConnected) return opt.el;
+      return null;
+    }
+
+    async dragMatchingOption(sourceEl, targetEl) {
+      if (!sourceEl || !targetEl) return false;
+      const doc = targetEl.ownerDocument || (global.document || null);
+      const view = (doc && doc.defaultView) || global;
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      try {
+        if (targetEl.scrollIntoView) targetEl.scrollIntoView({ block: 'center', inline: 'nearest' });
+      } catch {}
+      await sleep(35);
+
+      const handle = (sourceEl.querySelector && sourceEl.querySelector('.drag-area')) || sourceEl;
+      const srcRect = sourceEl.getBoundingClientRect ? sourceEl.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+      const tgtRect = targetEl.getBoundingClientRect ? targetEl.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+      const handleRect = handle.getBoundingClientRect ? handle.getBoundingClientRect() : srcRect;
+      const hx = handleRect.width ? handleRect.left + handleRect.width / 2 : srcRect.left + srcRect.width / 2;
+      const hy = handleRect.height ? handleRect.top + handleRect.height / 2 : srcRect.top + srcRect.height / 2;
+      const sx = srcRect.left + srcRect.width / 2;
+      const sy = srcRect.top + srcRect.height / 2;
+      let tx = tgtRect.left + tgtRect.width / 2;
+      let ty = tgtRect.top + tgtRect.height / 2;
+      // 目标已有旧答案时，真实用户拖到的是覆盖在上面的 .clone-area，事件也要发到它上面，Sortable 才会执行替换
+      let dropEl = targetEl;
+      try {
+        const existing = targetEl.querySelector && targetEl.querySelector('.clone-area');
+        if (existing) {
+          const er = existing.getBoundingClientRect ? existing.getBoundingClientRect() : tgtRect;
+          if (er.width || er.height) {
+            dropEl = existing;
+            // 避开正中心：Sortable 的交换判定在精确中心点会返回 0，偏一点才会触发替换
+            tx = er.left + er.width * 0.3;
+            ty = er.top + er.height * 0.3;
+          }
+        }
+      } catch {}
+
+      const PointerEv = view.PointerEvent || (typeof PointerEvent !== 'undefined' ? PointerEvent : null);
+      const MouseEv = view.MouseEvent || (typeof MouseEvent !== 'undefined' ? MouseEvent : null);
+      try {
+        const baseOpts = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, clientX: hx, clientY: hy };
+        let down;
+        if (PointerEv) {
+          down = new PointerEv('pointerdown', { ...baseOpts, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+        } else {
+          down = new MouseEv('mousedown', baseOpts);
+        }
+        handle.dispatchEvent(down);
+      } catch {
+        return false;
+      }
+
+      let dt = null;
+      try {
+        const DTCtor = view.DataTransfer || (typeof DataTransfer !== 'undefined' ? DataTransfer : null);
+        if (DTCtor) dt = new DTCtor();
+      } catch {
+        try {
+          dt = new DataTransfer();
+        } catch {}
+      }
+      const DragEv = view.DragEvent || (typeof DragEvent !== 'undefined' ? DragEvent : null);
+      const fireDrag = (target, type, x, y) => {
+        if (!target) return false;
+        const opts = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y };
+        if (dt) opts.dataTransfer = dt;
+        let ev = null;
+        try {
+          ev = DragEv ? new DragEv(type, opts) : new (view.Event || Event)(type, { bubbles: true, cancelable: true });
+        } catch {
+          try {
+            ev = new (view.Event || Event)(type, { bubbles: true, cancelable: true });
+          } catch {
+            return false;
+          }
+        }
+        if (!DragEv || !(ev instanceof DragEv)) {
+          try {
+            if (dt) ev.dataTransfer = dt;
+            ev.clientX = x;
+            ev.clientY = y;
+          } catch {}
+        }
+        try {
+          return target.dispatchEvent(ev);
+        } catch {
+          return false;
+        }
+      };
+
+      fireDrag(sourceEl, 'dragstart', sx, sy);
+      await sleep(35);
+      fireDrag(dropEl, 'dragenter', tx, ty);
+      fireDrag(dropEl, 'dragover', tx, ty);
+      await sleep(35);
+      fireDrag(dropEl, 'dragover', tx, ty);
+      await sleep(25);
+      fireDrag(dropEl, 'drop', tx, ty);
+      await sleep(90);
+      return Boolean(this.matchingRowSelection(targetEl));
+    }
+
+    async applyMatchingAnswer(q, canonical) {
+      const m = q && q.matching;
+      if (!m || !Array.isArray(m.rows) || !m.rows.length) return { applied: false, reason: '未找到匹配题结构' };
+      if (!Array.isArray(canonical) || !canonical.length) return { applied: false, reason: '答案为空' };
+      const desired = [];
+      for (let i = 0; i < m.rows.length; i++) {
+        const item = canonical[i];
+        desired.push(item != null && String(item).trim() ? answer.resolveMatchingOption(q, item) : null);
+      }
+      let placed = 0;
+      for (let i = 0; i < m.rows.length; i++) {
+        const opt = desired[i];
+        if (!opt) continue;
+        const row = m.rows[i];
+        const target = this.matchingRowTarget(q, row);
+        if (!target) continue;
+        const optId = String(opt.id != null ? opt.id : '').trim();
+        const optText = utils.normalizeKeyText(opt.text || '');
+        const current = this.matchingRowSelection(target);
+        if (current && ((optId && current.id && current.id === optId) || (optText && utils.normalizeKeyText(current.text || '') === optText))) {
+          placed++;
+          continue;
+        }
+        const source = this.matchingPoolOptionEl(m, opt, q);
+        if (!source) continue;
+        await this.dragMatchingOption(source, target);
+        const now = this.matchingRowSelection(target);
+        if (now) {
+          const nowText = utils.normalizeKeyText(now.text || '');
+          if ((optId && now.id && now.id === optId) || (optText && (nowText === optText || (nowText.includes(optText) && optText.length >= 2)))) {
+            placed++;
+          }
+        }
+      }
+      const total = m.rows.length;
+      const desiredCount = desired.filter(Boolean).length;
+      const answered = m.rows.filter((row) => this.matchingRowAnswered(row, q)).length;
+      if (desiredCount >= total && placed >= total && answered >= total) return { applied: true, mode: 'match', count: answered };
+      if (placed > 0 || answered > 0) return { applied: false, reason: `匹配题仅完成 ${Math.max(placed, answered)}/${total} 项，请手动检查` };
+      return { applied: false, reason: '匹配题拖拽失败，请手动匹配' };
+    }
+
+    async applyAnswer(q, rawAnswer) {
       const canonical = answer.normalizeAnswer(q, rawAnswer);
       if (!canonical.length) return { applied: false, reason: '答案为空' };
+      if (String(q.type || '') === 'matching' || (q.matching && Array.isArray(q.matching.rows))) {
+        return this.applyMatchingAnswer(q, canonical);
+      }
       const type = String(q.type || '0');
+      const controls = (q.inputs || []).filter((it) => it && it.el);
+      const selectControls = controls.filter((c) => c.kind === 'select' || c.kind === 'custom-select');
+      if (selectControls.length) {
+        if (selectControls.length > 1 && canonical.length < selectControls.length) {
+          return {
+            applied: false,
+            reason: `下拉填空答案不完整：共 ${selectControls.length} 空，只有 ${canonical.length} 项，请重试`,
+          };
+        }
+        const mappingOptions = this.choiceOptionsForMapping(q);
+        const mappingQ = Object.assign({}, q, { options: mappingOptions });
+        const fillCanonical = canonical.map((item) => {
+          try {
+            const idx = answer.matchOptionIndexByItem ? answer.matchOptionIndexByItem(mappingQ, item) : -1;
+            if (idx >= 0 && mappingOptions[idx]) {
+              return String(mappingOptions[idx].letter || String.fromCharCode(65 + idx));
+            }
+          } catch {}
+          return item;
+        });
+        const filled = await this.fillSelectControls(selectControls, fillCanonical, mappingOptions);
+        if (filled === selectControls.length && selectControls.every((c) => this.selectValueIsAnswered(c.el))) {
+          return { applied: true, mode: 'fill', count: filled };
+        }
+        return { applied: false, reason: `下拉选项仅填入 ${filled}/${selectControls.length} 项，请手动选择` };
+      }
 
       if (type === '0' || type === '1' || type === '3') {
         if (!q.options || !q.options.length) {
@@ -2088,36 +3439,78 @@
       }
 
       if (type === '2' || type === '4') {
-        const controls = (q.inputs || []).filter((it) => it && it.el);
         if (!controls.length) {
+          const syncedOnly = this.syncRichEditors(q.element, canonical.join('\n'));
+          if (syncedOnly) return { applied: true, mode: type === '2' ? 'fill' : 'short', count: 1 };
           return { applied: false, reason: '未找到文本框或输入框' };
         }
+        const hasRichFrame = Boolean(
+          q.element &&
+            Array.from(q.element.querySelectorAll('iframe')).some((frame) => {
+              const cls = `${frame.className || ''} ${frame.id || ''} ${(frame.parentElement && frame.parentElement.className) || ''}`;
+              return /edui|ueditor|editor|rich|html/i.test(cls) || Number(frame.offsetHeight || frame.clientHeight || 0) > 50;
+            })
+        );
         let filled = 0;
         if (type === '2') {
           const values = canonical;
+          const expectedBlanks = typeof answer.fillBlankCount === 'function' ? answer.fillBlankCount(q) : 0;
+          if (expectedBlanks > 1 && values.length < expectedBlanks) {
+            return {
+              applied: false,
+              reason: `填空题答案不完整：共 ${expectedBlanks} 空，只有 ${values.length} 项，请重试`,
+            };
+          }
           const useCount = Math.min(controls.length, Math.max(1, values.length));
           for (let i = 0; i < useCount; i++) {
-            const el = controls[i].el;
+            const ctrl = controls[i];
             const val = controls.length === 1 && values.length > 1 ? values.join('；') : values[i] != null ? values[i] : '';
-            if (controls[i].kind === 'editable') {
-              el.textContent = val;
-              this.dispatchInput(el);
+            if (ctrl.kind === 'editable') {
+              if (this.writeEditable(ctrl.el, val)) filled++;
             } else {
-              this.setNativeValue(el, val);
+              this.setNativeValue(ctrl.el, val);
+              filled++;
             }
-            filled++;
+          }
+          this.syncRichEditors(q.element, values.join('\n'));
+          if (controls.length > 1) {
+            const missing = controls.filter((c) => !this.controlIsAnswered(c)).length;
+            if (missing > 0) {
+              return {
+                applied: false,
+                reason: `填空题仅填入 ${controls.length - missing}/${controls.length} 空`,
+              };
+            }
           }
         } else {
           const text = canonical.join('\n');
-          const ctrl = controls.find((c) => c.kind === 'textarea' || c.kind === 'editable') || controls[0];
-          if (!ctrl) return { applied: false, reason: '未找到可填写的输入框' };
-          if (ctrl.kind === 'editable') {
-            ctrl.el.textContent = text;
-            this.dispatchInput(ctrl.el);
-          } else {
-            this.setNativeValue(ctrl.el, text);
+          for (const ctrl of controls) {
+            if (ctrl.kind === 'editable') {
+              if (this.writeEditable(ctrl.el, text)) filled++;
+            } else if (ctrl.kind === 'textarea' || ctrl.kind === 'text') {
+              this.setNativeValue(ctrl.el, text);
+              filled++;
+            }
           }
-          filled = 1;
+          this.syncRichEditors(q.element, text);
+          const editables = controls.filter((c) => c.kind === 'editable');
+          const simditorBodies = [];
+          try {
+            q.element.querySelectorAll('.simditor .simditor-body, .simditor [contenteditable="true"]').forEach((b) => {
+              if (!simditorBodies.includes(b)) simditorBodies.push(b);
+            });
+          } catch {}
+          const visibleBodies = editables.length ? editables.map((c) => c.el) : simditorBodies;
+          if (visibleBodies.length) {
+            const needle = String(text).replace(/\s+/g, '').slice(0, 12);
+            const written = visibleBodies.some((body) => {
+              const actual = String(body.textContent || body.innerText || '').replace(/\s+/g, '');
+              return !needle || actual.includes(needle);
+            });
+            if (!written) return { applied: false, reason: '富文本编辑器未写入，请手动粘贴答案' };
+          } else if (hasRichFrame) {
+            return { applied: false, reason: '富文本编辑器未识别到可编辑区域，请手动粘贴答案' };
+          }
         }
         return filled
           ? { applied: true, mode: type === '2' ? 'fill' : 'short', count: filled }
@@ -2129,7 +3522,15 @@
 
     isAnswered(q) {
       const type = String((q && q.type) || '0');
+      if (type === 'matching' || (q && q.matching && Array.isArray(q.matching.rows))) {
+        const rows = (q && q.matching && q.matching.rows) || [];
+        if (!rows.length) return false;
+        return rows.every((row) => this.matchingRowAnswered(row, q));
+      }
       const selectedRe = /(?:^|[\s_-])(?:checked|selected|active|chosen|is-checked|is-selected)(?:$|[\s_-])/i;
+      const controls = (q.inputs || []).filter((it) => it && it.el);
+      const selectControls = controls.filter((c) => c.kind === 'select' || c.kind === 'custom-select');
+      if (selectControls.length) return selectControls.every((c) => this.selectValueIsAnswered(c.el));
       if (type === '0' || type === '1' || type === '3') {
         const options = Array.isArray(q && q.options) ? q.options : [];
         return options.some((opt) => {
@@ -2139,6 +3540,7 @@
             (opt.el && opt.el.querySelector && opt.el.querySelector('input[type="radio"], input[type="checkbox"]'));
           if (input && input.checked) return true;
           if (opt.el) {
+            if (!isVisible(opt.el)) return false;
             if (opt.el.getAttribute && opt.el.getAttribute('aria-checked') === 'true') return true;
             if (selectedRe.test(String(opt.el.className || ''))) return true;
             const parent =
@@ -2149,11 +3551,8 @@
         });
       }
       if (type === '2' || type === '4') {
-        const controls = (q.inputs || []).filter((it) => it && it.el);
-        return controls.some((c) => {
-          if (c.kind === 'editable') return String(c.el.textContent || '').trim().length > 0;
-          return String(c.el.value || '').trim().length > 0;
-        });
+        if (!controls.length) return false;
+        return controls.every((c) => this.controlIsAnswered(c));
       }
       return false;
     }
@@ -3439,7 +4838,7 @@ button, input, select, textarea { font: inherit; }
       const brand = el('div', 'head-brand');
       brand.appendChild(brandMark());
       brand.appendChild(el('div', 'head-brand-title', '智能答题王'));
-      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '1.0.0')));
+      brand.appendChild(el('div', 'head-brand-ver', 'v' + ((App.meta && App.meta.version) || '2.7.10')));
       row.appendChild(brand);
       const accountPill = el('div', 'head-account-pill');
       this.headUserChip = el('button', 'head-user-chip');
@@ -3833,7 +5232,7 @@ button, input, select, textarea { font: inherit; }
         el(
           'div',
           'inline-note',
-          '修改后立即生效，对当前页面的答题也起作用。填写后优先使用你的 OpenAI 兼容三方 API，不扣除系统积分；三项全部填写才生效，留空或未填完整时由系统云端 AI 自动兜底。密钥仅保存在本机脚本存储，并随答题请求经自建后端临时转发。'
+          '修改后立即生效，对当前页面的答题也起作用。填写后优先使用你的 OpenAI 兼容三方 API，不扣除系统积分；三项全部填写才生效，留空或未填完整时由系统云端 AI 自动兜底。密钥仅保存在本机脚本存储，并会随答题请求发送到当前后端地址（默认 https://aitwo.icu/dt）中转；如不希望提供三方 Key，可留空使用系统云端 AI。'
         )
       );
       const fcb = el('div', 'field');
@@ -4102,7 +5501,7 @@ button, input, select, textarea { font: inherit; }
       this.settingAutoApply = c1.input;
       answerCard.appendChild(c1.label);
 
-      const c2 = mkCheck('autoCollect', '自动收录题目', '答题成功后把题目与答案回传到题库', true);
+      const c2 = mkCheck('autoCollect', '自动收录题目', '答题结果会自动上传到 aitwo.icu 题库（可在此关闭）', true);
       this.settingAutoCollect = c2.input;
       answerCard.appendChild(c2.label);
 
@@ -4193,7 +5592,7 @@ button, input, select, textarea { font: inherit; }
       nameRow.appendChild(el('span', 'about-name', meta.name || '智能答题王'));
       nameRow.appendChild(el('span', 'brand-tag', meta.edition || '独立版'));
       info.appendChild(nameRow);
-      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '1.0.0'}`));
+      info.appendChild(el('div', 'about-version', `当前版本 v${meta.version || '2.7.10'}`));
       head.appendChild(info);
       infoCard.appendChild(head);
       infoCard.appendChild(el('div', 'about-desc', meta.description || '原创独立实现的智能答题王。'));
@@ -4295,7 +5694,7 @@ button, input, select, textarea { font: inherit; }
       lr.appendChild(mkLink('充值积分', 'recharge.html'));
       lr.appendChild(mkLink('官网首页', ''));
       linksCard.appendChild(lr);
-      linksCard.appendChild(el('div', 'mini-note', '脚本只填写答案，不自动交卷；主观题、图片题与验证码请人工核对。所有云端请求仅发往上方填写的后端地址。'));
+      linksCard.appendChild(el('div', 'mini-note', '脚本只填写答案，不自动交卷；主观题、图片题与验证码请人工核对。答题结果会自动上传到 aitwo.icu 题库，可在「设置 → 自动收录题目」关闭；登录时的用户名密码、API Key 及三方 API Key 会明确发送到你配置的后端地址。'));
       this.paneAbout.appendChild(linksCard);
     }
 
@@ -4348,6 +5747,7 @@ button, input, select, textarea { font: inherit; }
 
       const card = el('div', 'card');
       card.appendChild(el('div', 'card-title', '登录账号'));
+      card.appendChild(el('div', 'inline-note', '登录时会将你输入的用户名和密码发送到当前后端地址（默认 https://aitwo.icu/dt）进行验证，密码不会保存到本地脚本存储；请只使用你信任的后端地址。'));
       const fu = el('div', 'field');
       fu.appendChild(el('label', null, '用户名'));
       this.loginUser = el('input', 'input');
@@ -4401,7 +5801,7 @@ button, input, select, textarea { font: inherit; }
       links.appendChild(mkLink('充值积分', 'recharge.html'));
       links.appendChild(mkLink('个人中心', 'account.html'));
       keyCard.appendChild(links);
-      keyCard.appendChild(el('div', 'mini-note', '账号与积分保存在你的自建后端，不保存密码到脚本里。'));
+      keyCard.appendChild(el('div', 'mini-note', '使用账号或 API Key 登录时，凭据会发送到当前后端地址验证；账号与积分保存在你的自建后端，密码不会保存到本地脚本存储。'));
       this.paneAccount.appendChild(keyCard);
       this.paneAccount.appendChild(this.buildLogsCard());
     }
@@ -4834,6 +6234,7 @@ button, input, select, textarea { font: inherit; }
     let activeController = null;
     let restartPending = false;
     let lastLoggedPlatformKey = '';
+    let noLoginAutoWarned = false;
 
     const LOG_KEY = 'dt_ind_logs_v1';
     const LOG_LIMIT = 200;
@@ -5325,6 +6726,16 @@ button, input, select, textarea { font: inherit; }
     async function startSolve(options) {
       const opts = options || {};
       if (running) return;
+      if (!store.getSettings().apiKey) {
+        if (opts.manual !== false) {
+          ui.open('account');
+          ui.showToast('请先登录账号后再答题', 'err');
+          ui.setStatus('未登录，无法答题，请先在「账号」页登录', 'err');
+          addLog('warn', '未登录，已阻止答题');
+        }
+        return;
+      }
+      noLoginAutoWarned = false;
       if (paused && !opts.force) {
         if (opts.manual !== false) ui.showToast('答题已暂停，请点击「继续答题」恢复', 'info');
         return;
@@ -5449,6 +6860,16 @@ button, input, select, textarea { font: inherit; }
       }
       if (paused) return;
       if (!s.autoAnswer || running) return;
+      if (!s.apiKey) {
+        if (!noLoginAutoWarned) {
+          noLoginAutoWarned = true;
+          addLog('warn', '未登录，自动答题未启动，请先在「账号」页登录');
+          ui.setStatus('未登录，登录后才能答题', 'warn');
+        }
+        domDirty = false;
+        return;
+      }
+      noLoginAutoWarned = false;
       if (!force && !domDirty) return;
       domDirty = false;
       const list = inspectPage();
