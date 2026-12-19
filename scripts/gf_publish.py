@@ -145,13 +145,17 @@ data = {
     "user[remember_me]": "0",
 }
 st, url, html2 = request(action, data=data, referer=BASE + "/users/sign_in")
-if "user[password]" in html2 and "new_user" in html2:
-    print("ERROR: login rejected", file=sys.stderr)
-    sys.exit(3)
-if "otp_attempt" in html2 or "two_fa" in html2:
-    print("ERROR: account already requires 2FA code; cannot log in with password alone", file=sys.stderr)
-    print(text_of(html2)[:1200], file=sys.stderr)
+mt = re.search(r"<title>([^<]*)</title>", html2, re.I)
+print("LOGIN_POST:", st, url, "TITLE:", (mt.group(1).strip() if mt else ""), "LEN:", len(html2))
+print("LOGIN_MARKERS:", {k: (k in html2) for k in ["otp_attempt", "two_fa", "user[password]", "new_user", "edit_sign_in", "script_versions/new", "needs_secure_login"]})
+if "otp_attempt" in html2 or "two_fa" in html2 or "two-factor" in html2.lower() or "two_fa_entry" in html2:
+    print("ERROR: account requires 2FA code; cannot log in with password alone", file=sys.stderr)
+    print("TEXT:", text_of(html2)[:800], file=sys.stderr)
     sys.exit(4)
+if "user[password]" in html2 and "new_user" in html2 and "edit_sign_in" not in url:
+    print("ERROR: login rejected", file=sys.stderr)
+    print("TEXT:", text_of(html2)[:800], file=sys.stderr)
+    sys.exit(3)
 print("LOGIN:", st, url)
 
 try:
