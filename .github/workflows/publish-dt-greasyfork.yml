@@ -1,10 +1,27 @@
-name: Debug signin
-on: workflow_dispatch
+name: Publish 智能答题王 to GreasyFork
+on:
+  workflow_dispatch:
+    inputs:
+      script_id:
+        description: "GreasyFork script id (leave empty to create new script)"
+        required: false
+        default: ""
+      changelog:
+        description: "Version changelog"
+        required: true
+        default: "v2.7.10 下拉式完形填空答案完整性校验"
 permissions:
   contents: read
 jobs:
-  run:
+  publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 scripts/gf_debug_signin.py
+      - name: Publish 智能答题王 to GreasyFork
+        env:
+          GF_EMAIL: ${{ secrets.GF_EMAIL }}
+          GF_PASSWORD: ${{ secrets.GF_PASSWORD }}
+          CHANGELOG: ${{ inputs.changelog }}
+          SCRIPT_PATH: dt/independent.user.js
+        run: |
+          python3 scripts/gf_publish.py
